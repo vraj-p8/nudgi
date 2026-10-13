@@ -6,6 +6,7 @@ import { mountReminders } from './reminders.js';
 import { mountBuddy } from './buddy.js';
 import { mountGeneral } from './general.js';
 import { mountToday } from './today.js';
+import { mountHome } from './home.js';
 
 const nudge = window.nudge;
 const listeners = new Set();
@@ -34,6 +35,7 @@ const app = {
     }
   },
   update: (patch) => app.call('updateSettings', patch),
+  go: (id) => go(id, { focus: true }),
   /** Wires [data-setting] switches, ranges and segmented groups inside root to settings. */
   bind(root) {
     const els = $$('[data-setting]', root);
@@ -76,6 +78,7 @@ nudge.onState((next) => apply(next));
 
 // ---- navigation ----
 const sections = {
+  home: mountHome($('#sec-home'), app),
   reminders: mountReminders($('#sec-reminders'), app),
   buddy: mountBuddy($('#sec-buddy'), app),
   general: mountGeneral($('#sec-general'), app),
@@ -85,7 +88,7 @@ const navItems = $$('.nav-item');
 let current = null;
 
 function go(id, { focus = false } = {}) {
-  if (!sections[id]) id = 'reminders';
+  if (!sections[id]) id = 'home';
   if (id === current) return sections[id].home?.();
   if (current) {
     sections[current].deactivate?.();
@@ -121,13 +124,16 @@ const resumeBtn = $('#status-resume');
 resumeBtn.addEventListener('click', () => app.call('setPause', null));
 
 function renderStatus() {
-  const { runtime, reminders } = app.state;
+  const { runtime, reminders, settings } = app.state;
   const now = Date.now();
   let kind = 'idle';
   let text = 'No reminders on';
   if (runtime.pausedUntil && runtime.pausedUntil > now) {
     kind = 'paused';
     text = `Paused until ${pausedText(runtime.pausedUntil)}`;
+  } else if (settings.respectFullscreen && runtime.focus?.protected) {
+    kind = 'paused';
+    text = 'Focus protected · reminders will wait';
   } else {
     const upcoming = reminders
       .filter((r) => r.enabled && runtime.next[r.id])
@@ -141,7 +147,7 @@ function renderStatus() {
   }
   if (statusText.textContent !== text) statusText.textContent = text;
   statusEl.dataset.kind = kind;
-  resumeBtn.hidden = kind !== 'paused';
+  resumeBtn.hidden = !(runtime.pausedUntil && runtime.pausedUntil > now);
 }
 
 // ---- 1 s ticker: countdowns only (never touches inputs) ----

@@ -25,6 +25,10 @@
         <strong>Nudgi</strong>
         <span>Your friendly daily nudge</span>
       </div>
+      <button type="button" class="nav-item" data-section="home">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 10.5 12 3l8.5 7.5M5.5 9v11h5v-6h3v6h5V9" /></svg>
+        <span class="nav-label">Home</span>
+      </button>
       <button type="button" class="nav-item" data-section="reminders">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15z M10 20.5a2.2 2.2 0 0 0 4 0" /></svg>
         <span class="nav-label">Reminders</span>
@@ -46,6 +50,7 @@
     </nav>
 
     <main class="main" id="main" tabindex="-1">
+      <section class="section home" id="sec-home" aria-labelledby="h-home" hidden></section>
       <!-- ============ Reminders ============ -->
       <section class="section" id="sec-reminders" aria-labelledby="h-reminders" hidden>
         <div id="rem-list-view">
@@ -347,6 +352,10 @@
             <label class="row">
               <span class="row-text"><span class="row-title">Wait while I'm away</span><span class="row-sub">Hold reminders while the computer is idle or locked.</span></span>
               <input type="checkbox" class="switch" data-setting="idleAware" />
+            </label>
+            <label class="row">
+              <span class="row-text"><span class="row-title">Protect fullscreen time</span><span class="row-sub" id="g-focus-sub">Wait during fullscreen apps, presentations and Windows quiet time. Manual previews still work.</span></span>
+              <input type="checkbox" class="switch" data-setting="respectFullscreen" />
             </label>
             <label class="row">
               <span class="row-text"><span class="row-title">Launch at login</span><span class="row-sub">Start Nudgi quietly with Windows.</span></span>

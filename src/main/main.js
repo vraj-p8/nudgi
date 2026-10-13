@@ -26,7 +26,8 @@ const D = require('./defaults');
 const { Store, sanitizeReminder, cleanText, isId, isInside } = require('./store');
 const { Scheduler, TIMING, startOfTomorrow } = require('./scheduler');
 const { createTray } = require('./tray');
-const { validateModel } = require('./avatar-model');
+const { clearReviewJournal, installModelFile, recoverInterruptedImport } = require('./avatar-model');
+const { FocusMonitor } = require('./focus-monitor');
 
 // ---------------------------------------------------------------------------------------------------------------
 // Paths, flags, logging
@@ -100,6 +101,7 @@ if (userDataOverride) {
 
 let store = null;
 let scheduler = null;
+let focusMonitor = null;
 let tray = null;
 let overlay = null; // { win, ready, clickThrough, unresponsiveTimer, loadAttempts }
 let settings = null; // { win, ready }
@@ -113,6 +115,7 @@ const capture = { timer: null, frame: 0, busy: false };
 
 function publicState() {
   const d = store.data;
+  const focus = focusMonitor ? focusMonitor.snapshot() : { available: false, protected: false, reason: 'starting' };
   const laterStreak = {};
   for (const r of d.reminders) {
     const n = scheduler.streakFor(r.id);
@@ -123,7 +126,7 @@ function publicState() {
     reminders: d.reminders,
     templates: D.TEMPLATES,
     stats: d.stats,
-    runtime: { pausedUntil: d.runtime.pausedUntil, next: d.runtime.next, laterStreak, onboarded: d.runtime.onboarded },
+    runtime: { pausedUntil: d.runtime.pausedUntil, next: d.runtime.next, laterStreak, onboarded: d.runtime.onboarded, focus },
     meta: { version: app.isPackaged ? app.getVersion() : require('../../package.json').version, isPackaged: app.isPackaged, platform: process.platform, hotkeyActive: hotkey.ok, avatarModelUrl: localModelUrl() },
   };
 }
@@ -186,6 +189,21 @@ function processQueue() {
     const wait = runs.lastEndedAt + TIMING.runGapMs - Date.now();
     if (wait > 0) {
       runs.gapTimer = setTimeout(processQueue, wait);
+      return;
+    }
+    const blocked = scheduler.queuedAutoBlockedBy();
+    if (blocked) {
+      if (blocked !== 'focus') {
+        const retryMs = blocked === 'paused'
+          ? Math.max(1, store.data.runtime.pausedUntil - Date.now())
+          : TIMING.tickMs;
+        runs.gapTimer = setTimeout(processQueue, retryMs);
+      }
+      return;
+    }
+    if (!scheduler.takeQueued(run.reminderId)) {
+      runs.queue.shift();
+      processQueue();
       return;
     }
   }
@@ -619,6 +637,7 @@ function demo() {
 
 function pauseFor(minutes) {
   scheduler.setPause(minutes === null ? startOfTomorrow(Date.now()) : Date.now() + minutes * 60000);
+  processQueue();
 }
 
 function quit() {
@@ -681,12 +700,21 @@ function schedulerEnv() {
   } catch {
     /* treat as active */
   }
-  return { idleSec, locked, busy: !!runs.visible || runs.queue.length > 0, lastRunEndedAt: runs.lastEndedAt };
+  const focus = focusMonitor ? focusMonitor.snapshot() : null;
+  return {
+    idleSec,
+    locked,
+    focusProtected: !!(focus && focus.protected),
+    focusPending: !!(focus && focus.reason === 'starting'),
+    busy: !!runs.visible || runs.queue.length > 0,
+    lastRunEndedAt: runs.lastEndedAt,
+  };
 }
 
 function watchSystem() {
-  const reevaluate = () => setTimeout(() => scheduler.tick(), 1500);
+  const reevaluate = () => setTimeout(() => { scheduler.tick(); processQueue(); }, 1500);
   powerMonitor.on('resume', reevaluate);
+  powerMonitor.on('lock-screen', reevaluate);
   powerMonitor.on('unlock-screen', reevaluate);
   screen.on('display-removed', refitOverlay);
   screen.on('display-metrics-changed', refitOverlay);
@@ -710,33 +738,225 @@ function harden() {
 // ---------------------------------------------------------------------------------------------------------------
 // Custom avatar images
 
+let avatarModelRevision = null;
+let avatarModelImport = null;
+let avatarModelPendingReview = null;
+let avatarModelReviewTimer = null;
+let avatarModelRecoveryBlocked = false;
+let avatarQuitRecoveryStarted = false;
+let avatarQuitRecoveryComplete = false;
+const AVATAR_MODEL_REVIEW_TIMEOUT_MS = 60_000;
+const AVATAR_MODEL_QUIT_WAIT_MS = 12_000;
+
 function localModelUrl() {
+  if (avatarModelRecoveryBlocked) return null;
   const file = path.join(app.getPath('userData'), 'avatars', 'avatar.glb');
   try {
     const stat = fs.statSync(file);
-    return stat.isFile() ? `${pathToFileURL(file).href}?v=${stat.mtimeMs}` : null;
+    const revision = avatarModelRevision || `${stat.mtimeMs}-${stat.size}`;
+    return stat.isFile() ? `${pathToFileURL(file).href}?v=${encodeURIComponent(revision)}` : null;
   } catch { return null; }
 }
 
 async function pickAvatarModel() {
-  const result = await dialog.showOpenDialog(settings.win, {
+  if (avatarModelImport) return avatarModelImport;
+  const operation = importAvatarModel();
+  avatarModelImport = operation;
+  try { return await operation; }
+  finally { if (avatarModelImport === operation) avatarModelImport = null; }
+}
+
+async function importAvatarModel() {
+  if (avatarModelPendingReview?.phase === 'rollback-failed') {
+    recoverPendingAvatarModel();
+  } else if (avatarModelPendingReview) {
+    throw new Error('Wait for the current avatar preview to finish loading.');
+  } else if (avatarModelRecoveryBlocked) {
+    recoverPendingAvatarModel();
+  } else {
+    recoverInterruptedImport(store.avatarsDir);
+  }
+  if (quitting || avatarQuitRecoveryStarted) return null;
+  const parent = settings && !settings.win.isDestroyed() ? settings.win : null;
+  const result = await dialog.showOpenDialog(parent, {
     title: 'Import your Avaturn avatar', properties: ['openFile'],
     filters: [{ name: '3D avatar (GLB)', extensions: ['glb'] }],
   });
-  if (result.canceled || !result.filePaths.length) return null;
+  if (result.canceled || !result.filePaths.length || quitting || avatarQuitRecoveryStarted) return null;
   const src = result.filePaths[0];
-  if (path.extname(src).toLowerCase() !== '.glb' || fs.statSync(src).size > 25 * 1024 * 1024) throw new Error('Choose a GLB model under 25 MB.');
-  const bytes = await fs.promises.readFile(src);
-  validateModel(bytes);
-  await fs.promises.mkdir(store.avatarsDir, { recursive: true });
-  const dest = path.join(store.avatarsDir, 'avatar.glb');
-  if (fs.existsSync(dest)) await fs.promises.copyFile(dest, `${dest}.previous`);
-  const pending = `${dest}.pending`;
-  await fs.promises.writeFile(pending, bytes);
-  await fs.promises.rename(pending, dest);
-  store.updateSettings({ avatarId: 'me3d' });
+  const previousAvatarId = store.data.settings.avatarId;
+  const saved = await installModelFile(src, store.avatarsDir, { review: true });
+  avatarModelRevision = saved.revision;
+  const pending = {
+    revision: saved.revision,
+    hadPrevious: saved.hadPrevious,
+    previousAvatarId,
+    phase: 'review',
+    operation: null,
+    selectionCommitted: false,
+  };
+  avatarModelPendingReview = pending;
+  clearTimeout(avatarModelReviewTimer);
+  avatarModelReviewTimer = setTimeout(() => {
+    rollbackAvatarModelImport(saved.revision).catch((err) => console.error('[avatar] timed-out preview rollback failed', err));
+  }, AVATAR_MODEL_REVIEW_TIMEOUT_MS);
+  avatarModelReviewTimer.unref?.();
   changed();
+  if (quitting || avatarQuitRecoveryStarted) {
+    await rollbackAvatarModelImport(saved.revision);
+    return null;
+  }
   return publicState();
+}
+
+function finishAvatarModelImport(revision) {
+  const pending = avatarModelPendingReview;
+  if (!pending || pending.revision !== revision) return false;
+  if (pending.phase === 'finishing') return pending.operation;
+  if (pending.phase !== 'review') return false;
+  pending.phase = 'finishing';
+  clearTimeout(avatarModelReviewTimer);
+  avatarModelReviewTimer = null;
+  const operation = (async () => {
+    try {
+      const keys = store.updateSettings({ avatarId: 'me3d' });
+      if (keys.length) changed();
+      store.flush();
+      if (store.dirty) throw new Error('Nudgi could not save the selected avatar.');
+      pending.selectionCommitted = true;
+      await clearReviewJournal(store.avatarsDir);
+      if (avatarModelPendingReview !== pending) return false;
+      avatarModelPendingReview = null;
+      return publicState();
+    } catch (err) {
+      if (avatarModelPendingReview === pending && pending.phase === 'finishing') {
+        pending.phase = 'review';
+        avatarModelReviewTimer = setTimeout(() => {
+          rollbackAvatarModelImport(revision).catch((rollbackError) => console.error('[avatar] timed-out preview rollback failed', rollbackError));
+        }, AVATAR_MODEL_REVIEW_TIMEOUT_MS);
+        avatarModelReviewTimer.unref?.();
+      }
+      throw err;
+    }
+  })();
+  pending.operation = operation;
+  return operation;
+}
+
+function rollbackAvatarModelImport(revision) {
+  const pending = avatarModelPendingReview;
+  if (!pending || pending.revision !== revision) return false;
+  if (pending.phase === 'rollback') return pending.operation;
+  if (pending.phase !== 'review') return false;
+  pending.phase = 'rollback';
+  clearTimeout(avatarModelReviewTimer);
+  avatarModelReviewTimer = null;
+  const operation = (async () => {
+    const dest = path.join(store.avatarsDir, 'avatar.glb');
+    let recoveryCopy = null;
+    try {
+      if (pending.hadPrevious) {
+        const staged = `${dest}.${crypto.randomUUID()}.restore`;
+        const displaced = `${dest}.${crypto.randomUUID()}.displaced`;
+        let restored = false;
+        try {
+          await fs.promises.copyFile(`${dest}.previous`, staged);
+          try {
+            await fs.promises.rename(staged, dest);
+            restored = true;
+          } catch (replaceError) {
+            await fs.promises.rename(dest, displaced);
+            try {
+              await fs.promises.rename(staged, dest);
+              restored = true;
+            } catch (installError) {
+              try { await fs.promises.rename(displaced, dest); }
+              catch {
+                try { await fs.promises.copyFile(displaced, dest); }
+                catch { recoveryCopy = staged; }
+              }
+              if (!recoveryCopy) throw installError;
+              throw new Error(`${replaceError.message}; ${installError.message}`);
+            }
+          }
+        } finally {
+          if (restored) {
+            await fs.promises.rm(staged, { force: true }).catch(() => {});
+            await fs.promises.rm(displaced, { force: true }).catch(() => {});
+          } else if (!recoveryCopy && fs.existsSync(staged)) {
+            // Keep the staged previous-model copy if replacing the destination failed.
+            recoveryCopy = staged;
+          }
+        }
+      } else {
+        await fs.promises.rm(dest, { force: true });
+      }
+      if (pending.selectionCommitted && store.data.settings.avatarId === 'me3d') {
+        const keys = store.updateSettings({ avatarId: pending.previousAvatarId });
+        if (keys.length) changed();
+        store.flush();
+        if (store.dirty) throw new Error('Nudgi could not save the previous avatar selection.');
+      }
+      await clearReviewJournal(store.avatarsDir);
+      if (avatarModelPendingReview === pending) avatarModelPendingReview = null;
+      avatarModelRecoveryBlocked = false;
+      avatarModelRevision = crypto.randomUUID();
+      changed();
+      return publicState();
+    } catch (err) {
+      pending.phase = 'rollback-failed';
+      avatarModelRecoveryBlocked = true;
+      avatarModelRevision = crypto.randomUUID();
+      changed();
+      const location = recoveryCopy ? ` Recovery copy kept at ${path.basename(recoveryCopy)}.` : '';
+      throw new Error(`The previous avatar could not be restored. Check the avatar folder for its recovery copy before retrying.${location} ${err.message}`);
+    }
+  })();
+  pending.operation = operation;
+  return operation;
+}
+
+function recoverPendingAvatarModel() {
+  recoverInterruptedImport(store.avatarsDir);
+  avatarModelPendingReview = null;
+  avatarModelRecoveryBlocked = false;
+  avatarModelRevision = crypto.randomUUID();
+  changed();
+}
+
+async function finishAvatarImportBeforeQuit() {
+  const deadline = Date.now() + AVATAR_MODEL_QUIT_WAIT_MS;
+  const waitFor = async (promise, label) => {
+    if (!promise) return true;
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) return false;
+    let timer;
+    const result = await Promise.race([
+      Promise.resolve(promise).then(() => true, (err) => { log.warn(`[avatar] ${label}: ${err.message}`); return true; }),
+      new Promise((resolve) => { timer = setTimeout(() => resolve(false), remaining); }),
+    ]);
+    clearTimeout(timer);
+    return result;
+  };
+  if (avatarModelImport && !(await waitFor(avatarModelImport, 'import did not finish before quit'))) {
+    log.warn('avatar import is still staging; its review marker will recover the file on next startup');
+  }
+  let pending = avatarModelPendingReview;
+  if (pending?.phase === 'finishing' || pending?.phase === 'rollback') {
+    await waitFor(pending.operation, 'avatar review did not finish before quit');
+    pending = avatarModelPendingReview;
+  }
+  if (pending?.phase === 'review') {
+    await waitFor(rollbackAvatarModelImport(pending.revision), 'avatar preview rollback did not finish before quit');
+    pending = avatarModelPendingReview;
+  }
+  if (pending?.phase === 'rollback-failed') {
+    try { recoverPendingAvatarModel(); }
+    catch (err) { log.warn(`[avatar] startup journal retained for recovery: ${err.message}`); }
+  }
+  if (Date.now() >= deadline && (avatarModelImport || avatarModelPendingReview)) log.warn('avatar transaction exceeded the quit recovery window; startup journal will recover it');
+  avatarQuitRecoveryComplete = true;
+  app.quit();
 }
 
 async function looksLikeImage(file, ext) {
@@ -844,6 +1064,10 @@ function registerIpc() {
     const keys = store.updateSettings(patch);
     if (keys.includes('hotkey')) registerHotkey();
     if (keys.includes('launchAtLogin')) applyLoginItem();
+    if (keys.includes('respectFullscreen')) {
+      scheduler.tick();
+      processQueue();
+    }
     if (keys.length) changed();
     return publicState();
   });
@@ -876,6 +1100,8 @@ function registerIpc() {
 
   handle('avatar:pick', fromSettings, () => pickAvatarImage());
   handle('avatar:model', fromSettings, () => pickAvatarModel());
+  handle('avatar:model:finish', fromSettings, (revision) => finishAvatarModelImport(revision));
+  handle('avatar:model:rollback', fromSettings, (revision) => rollbackAvatarModelImport(revision));
   handle('avatar:guide', fromSettings, async () => { await shell.openExternal('https://avaturn.me/'); return true; });
 
   handle('avatar:clear', fromSettings, () => {
@@ -887,6 +1113,7 @@ function registerIpc() {
 
   handle('pause:set', fromSettings, (until) => {
     scheduler.setPause(until);
+    processQueue();
     return publicState();
   });
 
@@ -938,6 +1165,21 @@ function boot() {
 
   store = new Store({ dir: app.getPath('userData'), log });
   store.load();
+  try {
+    if (recoverInterruptedImport(store.avatarsDir)) log.warn('recovered an interrupted avatar preview');
+  } catch (err) {
+    avatarModelRecoveryBlocked = true;
+    log.error('[avatar] interrupted import recovery failed; using the built-in buddy until recovery succeeds:', err.message);
+  }
+  focusMonitor = new FocusMonitor({
+    log,
+    onChange: () => {
+      if (scheduler) scheduler.tick();
+      processQueue();
+      changed();
+    },
+  });
+  focusMonitor.start();
   scheduler = new Scheduler({
     getData: () => store.data,
     env: schedulerEnv,
@@ -950,7 +1192,7 @@ function boot() {
   tray = createTray({
     assetsDir: ASSETS,
     getState: publicState,
-    actions: { summon, show: showReminder, pause: pauseFor, resume: () => scheduler.setPause(null), openSettings, quit },
+    actions: { summon, show: showReminder, pause: pauseFor, resume: () => { scheduler.setPause(null); processQueue(); }, openSettings, quit },
   });
   registerHotkey();
   applyLoginItem();
@@ -978,9 +1220,23 @@ if (!app.requestSingleInstanceLock()) {
   app.on('window-all-closed', () => {
     /* lives in the tray */
   });
-  app.on('before-quit', () => {
+  app.on('before-quit', (event) => {
+    if (!avatarQuitRecoveryComplete && (avatarModelImport || avatarModelPendingReview)) {
+      event.preventDefault();
+      if (!avatarQuitRecoveryStarted) {
+        avatarQuitRecoveryStarted = true;
+        quitting = true;
+        finishAvatarImportBeforeQuit().catch((err) => {
+          log.error('[avatar] quit recovery failed:', err.message);
+          avatarQuitRecoveryComplete = true;
+          app.quit();
+        });
+      }
+      return;
+    }
     quitting = true;
     if (scheduler) scheduler.stop();
+    if (focusMonitor) focusMonitor.stop();
     stopCapture();
     if (store) store.flush();
   });

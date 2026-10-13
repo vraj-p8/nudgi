@@ -12,13 +12,21 @@ import os
 from mathutils import Vector, Matrix
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
-OUT_GLB = os.path.join(ROOT, 'src', 'renderer', 'shared', 'avatars', 'models', 'kai.glb')
-OUT_DIR = os.path.join(ROOT, 'output', 'kai3d')
+OUT_GLB = os.environ.get('NUDGI_KAI_GLB_OUT', os.path.join(ROOT, 'src', 'renderer', 'shared', 'avatars', 'models', 'kai.glb'))
+OUT_DIR = os.environ.get('NUDGI_KAI_OUTPUT_DIR', os.path.join(ROOT, 'output', 'kai3d'))
+OUT_BLEND = os.environ.get('NUDGI_KAI_BLEND_OUT')
+os.makedirs(os.path.dirname(os.path.abspath(OUT_GLB)), exist_ok=True)
 os.makedirs(OUT_DIR, exist_ok=True)
 
 # ----------------------------------------------------------------------------------------------- scene reset
-bpy.ops.wm.read_factory_settings(use_empty=True)
+# Clear only the active scene. This leaves Blender's user preferences and other scene data alone.
 scene = bpy.context.scene
+for obj in list(scene.objects):
+    bpy.data.objects.remove(obj, do_unlink=True)
+for blocks in (bpy.data.meshes, bpy.data.curves, bpy.data.armatures, bpy.data.cameras, bpy.data.lights, bpy.data.materials, bpy.data.worlds):
+    for block in list(blocks):
+        if block.users == 0:
+            blocks.remove(block)
 
 
 def srgb(h):
@@ -234,15 +242,18 @@ def chain(ids):
 
 
 hips = node((0, 0.012, 0.975), 0.150, 0.118)
-belly = node((0, 0.006, 1.08), 0.150, 0.120)
-waist = node((0, 0.0, 1.20), 0.158, 0.122)
-chest = node((0, 0.0, 1.32), 0.172, 0.128)
-upchest = node((0, 0.004, 1.415), 0.160, 0.118)
-neck0 = node((0, 0.012, 1.485), 0.060, 0.060)
-neck1 = node((0, 0.010, 1.565), 0.056, 0.056)
-chain([hips, belly, waist, chest, upchest, neck0, neck1])
+belly = node((0, 0.006, 1.08), 0.144, 0.120)
+waist = node((0, 0.0, 1.20), 0.153, 0.122)
+chest = node((0, 0.0, 1.32), 0.190, 0.132)
+upchest = node((0, 0.004, 1.415), 0.181, 0.123)
+neck0 = node((0, 0.012, 1.485), 0.054, 0.052)
+neck1 = node((0, 0.010, 1.548), 0.045, 0.044)
+# Carry the same skinned neck into the underside of the jaw. This endpoint is buried
+# inside the head volume, so the body skin cannot finish as a visible flat cutoff.
+neck2 = node((0, 0.006, 1.615), 0.034, 0.034)
+chain([hips, belly, waist, chest, upchest, neck0, neck1, neck2])
 for sx in (1, -1):
-    sh = node((0.155 * sx, 0.018, 1.432), 0.072, 0.072)
+    sh = node((0.166 * sx, 0.018, 1.432), 0.082, 0.073)
     E.append((upchest, sh))
     elbow = node((0.44 * sx, 0.03, 1.445), 0.056, 0.056)
     cuff0 = node((0.61 * sx, 0.025, 1.445), 0.050, 0.050)
@@ -324,14 +335,18 @@ tips = [rounded_box(f'kai_tip{i}', (x * 1.15, -0.150, 1.305), (0.009, 0.009, 0.0
 
 # ----------------------------------------------------------------------------------------------- head & face
 HC = Vector((0, 0.004, 1.684))
-HR = (0.116, 0.121, 0.132)
+HR = (0.105, 0.112, 0.126)
 head = ellipsoid('kai_head', HC, HR, M['skin'], 48, 32)
-for v in head.data.vertices:  # soften the jaw: narrow the lower face slightly
-    d = (v.co.z - HC.z) / HR[2]
-    if d < -0.2:
-        k = 1 - 0.12 * (-d - 0.2)
+for v in head.data.vertices:  # taper the lower face into a clearer adult jaw
+    raw_d = (v.co.z - HC.z) / HR[2]
+    d = raw_d
+    if raw_d < -0.68:
+        d = -0.68 + (raw_d + 0.68) * 0.40  # keep the chin broad and softly rounded
+        v.co.z = HC.z + HR[2] * d
+    if d < -0.08:
+        k = 1 - 0.25 * min(1.0, (-d - 0.08) / 0.72)
         v.co.x *= k
-        v.co.y = HC.y + (v.co.y - HC.y) * (1 - 0.05 * (-d - 0.2))
+        v.co.y = HC.y + (v.co.y - HC.y) * (1 - 0.06 * min(1.0, (-d - 0.08) / 0.72))
 
 
 def on_head(x, z, inset=0.0):
@@ -341,62 +356,89 @@ def on_head(x, z, inset=0.0):
     return Vector((x, y + inset, z))
 
 
-ears = [ellipsoid(f'kai_ear{i}', (sx * 0.117, 0.012, 1.676), (0.018, 0.030, 0.040), M['skin']) for i, sx in enumerate((1, -1))]
-nose_p = on_head(0, 1.654, 0.004)
-nose = ellipsoid('kai_nose', nose_p, (0.017, 0.014, 0.015), M['skin'])
+ears = [ellipsoid(f'kai_ear{i}', (sx * 0.108, 0.012, 1.676), (0.013, 0.021, 0.029), M['skin']) for i, sx in enumerate((1, -1))]
+nose_p = on_head(0, 1.651, -0.006)
+nose_bridge = ellipsoid('kai_nose_bridge', on_head(0, 1.672, -0.001), (0.009, 0.010, 0.020), M['skin'], 20, 14)
+nose = ellipsoid('kai_nose', nose_p, (0.012, 0.014, 0.011), M['skin'])
 eye_parts = []
-EYE_Z = 1.698
+EYE_Z = 1.699
 for sx in (1, -1):
-    s = on_head(0.044 * sx, EYE_Z, 0.0)
+    eye_x = 0.038 * sx
+    s = on_head(eye_x, EYE_Z, -0.001)
     c = s + Vector((0, 0.017, 0))  # sphere centre, sunk into the head
-    r = 0.030
-    eye_parts.append(ellipsoid(f'kai_eye{sx}', c, (r * 0.92, r * 0.75, r * 1.05), M['white'], 32, 20))
+    r = 0.023
+    eye_parts.append(ellipsoid(f'kai_eye{sx}', c, (r * 0.96, r * 0.76, r * 1.04), M['white'], 28, 18))
     front = c + Vector((0, -r * 0.75, 0))
-    eye_parts.append(ellipsoid(f'kai_iris{sx}', front + Vector((0, 0.0045, -0.001)), (0.0178, 0.006, 0.0196), M['iris'], 28, 16))
-    eye_parts.append(ellipsoid(f'kai_pupil{sx}', front + Vector((0, 0.0015, -0.001)), (0.0092, 0.004, 0.0102), M['pupil'], 20, 12))
-    eye_parts.append(ellipsoid(f'kai_glint{sx}', front + Vector((-0.006 * sx + 0.0, -0.0012, 0.0075)), (0.0042, 0.002, 0.0042), M['glint'], 12, 8))
-    eye_parts.append(ellipsoid(f'kai_glint2{sx}', front + Vector((0.006 * sx, -0.0008, -0.006)), (0.0019, 0.0015, 0.0019), M['glint'], 10, 6))
+    eye_parts.append(ellipsoid(f'kai_iris{sx}', front + Vector((0, 0.0038, -0.001)), (0.0132, 0.005, 0.0145), M['iris'], 24, 14))
+    eye_parts.append(ellipsoid(f'kai_pupil{sx}', front + Vector((0, 0.0012, -0.001)), (0.0072, 0.0035, 0.0082), M['pupil'], 18, 10))
+    eye_parts.append(ellipsoid(f'kai_glint{sx}', front + Vector((-0.0045 * sx, -0.001, 0.0055)), (0.0030, 0.0016, 0.0031), M['glint'], 10, 7))
+    eye_parts.append(ellipsoid(f'kai_glint2{sx}', front + Vector((0.0045 * sx, -0.0006, -0.0048)), (0.0014, 0.0012, 0.0014), M['glint'], 8, 6))
 brows = []
 for sx in (1, -1):
-    pts = [on_head(x * sx, z, -0.004) for x, z in ((0.020, 1.738), (0.044, 1.746), (0.066, 1.740))]
-    brows.append(tube(f'kai_brow{sx}', pts, 0.0058, M['brow']))
-mouth = tube('kai_mouth', [on_head(x, z, -0.003) for x, z in ((-0.026, 1.617), (-0.012, 1.608), (0.0, 1.606), (0.012, 1.608), (0.026, 1.617))], 0.0035, M['mouth'])
+    pts = [on_head(x * sx, z, -0.004) for x, z in ((0.016, 1.736), (0.038, 1.741), (0.060, 1.734))]
+    brows.append(tube(f'kai_brow{sx}', pts, 0.0065, M['brow']))
+mouth_pts = [on_head(x, z, -0.004) for x, z in ((-0.022, 1.619), (-0.011, 1.612), (0.0, 1.611), (0.011, 1.612), (0.022, 1.619))]
+mouth = tube('kai_mouth', mouth_pts, 0.0032, M['mouth'])
 
-# hair: a cap that sinks into the scalp below the hairline (no open edges), plus clumps for a messy swept fringe
+# hair: a scalp-following cap with a clean adult hairline and a subtle side part
 def smooth01(t):
     t = min(1.0, max(0.0, t))
     return t * t * (3 - 2 * t)
 
 
-cap = ellipsoid('kai_tuft', HC + Vector((0, 0.010, 0.012)), (HR[0] * 1.085, HR[1] * 1.08, HR[2] * 1.07), M['hair'], 64, 40)
-for v in cap.data.vertices:
-    d = v.co - HC
-    t = abs(math.atan2(d.x, -d.y)) / math.pi  # 0 front, 0.5 sides, 1 back
-    line = 1.742 - 0.026 * smooth01(t / 0.5) if t < 0.5 else 1.716 - 0.10 * smooth01((t - 0.5) / 0.5)
-    b = smooth01((line - v.co.z) / 0.022)
-    if b > 0:
-        v.co = HC + d * (1 - 0.13 * b)
-clumps = []
-for p, r, rot in (
-    ((0.050, -0.098, 1.784), (0.050, 0.030, 0.026), (0.2, 0.0, 0.5)),
-    ((0.012, -0.110, 1.786), (0.054, 0.030, 0.026), (0.25, 0.0, 0.25)),
-    ((-0.030, -0.108, 1.789), (0.046, 0.028, 0.025), (0.25, 0.0, -0.15)),
-    ((-0.066, -0.088, 1.778), (0.040, 0.026, 0.024), (0.2, 0.0, -0.5)),
-    ((0.000, -0.040, 1.826), (0.090, 0.070, 0.040), (0.15, 0.0, 0.0)),
-    ((0.060, 0.010, 1.812), (0.060, 0.070, 0.040), (0.0, 0.25, 0.0)),
-    ((-0.060, 0.010, 1.812), (0.060, 0.070, 0.040), (0.0, -0.25, 0.0)),
-    ((0.000, 0.070, 1.790), (0.080, 0.060, 0.050), (-0.3, 0.0, 0.0)),
-):
-    c = ellipsoid('kai_clump', (0, 0, 0), r, M['hair'], 24, 14)
-    c.rotation_euler = rot
-    c.location = p
-    bpy.context.view_layer.objects.active = c
-    c.select_set(True)
-    bpy.ops.object.transform_apply(location=True, rotation=True, scale=False)
-    c.select_set(False)
-    clumps.append(c)
-hair = cap
-cowlick = tube('kai_cowlick', [Vector((0.004, 0.0, 1.85)), Vector((0.010, -0.006, 1.876)), Vector((0.030, -0.014, 1.882))], 0.0075, M['hair'])
+def hairline_z(phi):
+    side = abs(phi) / math.pi  # phi=0 at the forehead, 0.5 at the temples, 1 at the back
+    if side < 0.5:
+        return 1.761 - 0.016 * smooth01(side / 0.5)
+    return 1.745 - 0.082 * smooth01((side - 0.5) / 0.5)
+
+
+def hair_point(phi, theta, outward=0.0):
+    """Point on the shaped scalp shell; theta runs from the crown to the hairline."""
+    raw_z = math.cos(theta)
+    quiff_lift = 0.10 * math.exp(-(((phi - 0.14) / 0.40) ** 2) - (((theta - 0.46) / 0.38) ** 2))
+    part_t = (0.86 - theta) / (0.86 - 0.18)
+    part_phi = 0.36 + 0.46 * smooth01(part_t) if 0.18 <= theta <= 0.86 else None
+    part_groove = 0.025 * math.exp(-(((phi - part_phi) / 0.035) ** 2)) if part_phi is not None else 0.0
+    scale = 1.024 + quiff_lift - part_groove + outward
+    radial = Vector((
+        HR[0] * scale * math.sin(theta) * math.sin(phi),
+        -HR[1] * scale * math.sin(theta) * math.cos(phi),
+        HR[2] * (1.08 + quiff_lift - part_groove + outward) * raw_z,
+    ))
+    if raw_z < -0.08:
+        taper = min(1.0, (-raw_z - 0.08) / 0.72)
+        radial.x *= 1.0 - 0.25 * taper
+        radial.y *= 1.0 - 0.06 * taper
+    return Vector((HC.x + radial.x, HC.y + 0.006 + radial.y, HC.z + radial.z))
+
+
+AZIMUTH_SEGMENTS = 192
+CAP_RINGS = 40
+cap_vertices = [tuple(HC + Vector((0, 0.006, HR[2] * 1.08)))]
+cap_faces = []
+for ring_index in range(1, CAP_RINGS + 1):
+    ring_fraction = ring_index / CAP_RINGS
+    for j in range(AZIMUTH_SEGMENTS):
+        phi = (j / AZIMUTH_SEGMENTS) * math.tau - math.pi
+        theta_max = math.acos(max(-0.99, min(0.99, (hairline_z(phi) - HC.z) / (HR[2] * 1.08))))
+        cap_vertices.append(tuple(hair_point(phi, theta_max * ring_fraction)))
+
+for j in range(AZIMUTH_SEGMENTS):
+    cap_faces.append((0, 1 + j, 1 + ((j + 1) % AZIMUTH_SEGMENTS)))
+for ring_index in range(CAP_RINGS - 1):
+    row = 1 + ring_index * AZIMUTH_SEGMENTS
+    next_row = row + AZIMUTH_SEGMENTS
+    for j in range(AZIMUTH_SEGMENTS):
+        next_j = (j + 1) % AZIMUTH_SEGMENTS
+        cap_faces.append((row + j, next_row + j, next_row + next_j, row + next_j))
+
+cap_mesh = bpy.data.meshes.new('kai_tuft')
+cap_mesh.from_pydata(cap_vertices, [], cap_faces)
+cap_mesh.update()
+hair = link(bpy.data.objects.new('kai_tuft', cap_mesh))
+hair.data.materials.append(M['hair'])
+shade_smooth(hair)
 
 # ----------------------------------------------------------------------------------------------- sneakers
 def smooth01b(t):
@@ -493,7 +535,7 @@ def bind_rigid(objs, bone):
         m.object = rig
 
 
-bind_rigid([head, nose, mouth, hair, cowlick, *clumps, *ears, *eye_parts, *brows], 'Head')
+bind_rigid([head, nose, nose_bridge, mouth, hair, *ears, *eye_parts, *brows], 'Head')
 bind_rigid([hood, *strings, *tips], 'Spine2')
 bind_rigid([hem], 'Hips')
 bind_rigid([collar], 'Spine2')
@@ -512,6 +554,26 @@ bpy.context.view_layer.objects.active = rig
 bpy.ops.object.parent_set(type='ARMATURE_AUTO')
 bpy.ops.object.select_all(action='DESELECT')
 
+# glTF skinning uses at most four joint weights per vertex. Prune and normalize here so the
+# bundled model does not rely on the exporter silently truncating automatic bone-heat weights.
+def normalize_body_weights(obj, max_influences=4):
+    groups = {group.index: group for group in obj.vertex_groups}
+    for vertex in obj.data.vertices:
+        influences = sorted(
+            ((entry.group, entry.weight) for entry in vertex.groups if entry.weight > 0),
+            key=lambda item: (-item[1], groups[item[0]].name),
+        )
+        kept = influences[:max_influences]
+        for group_index, _ in influences[max_influences:]:
+            groups[group_index].remove([vertex.index])
+        total = sum(weight for _, weight in kept)
+        if total > 0:
+            for group_index, weight in kept:
+                groups[group_index].add([vertex.index], weight / total, 'REPLACE')
+
+
+normalize_body_weights(body)
+
 # join rigid head/face pieces into a few meshes to keep draw calls low
 def join(objs, name):
     bpy.ops.object.select_all(action='DESELECT')
@@ -525,8 +587,8 @@ def join(objs, name):
     return o
 
 
-face = join([head, nose, mouth, *ears, *eye_parts, *brows], 'kai_face')
-hairm = join([hair, cowlick, *clumps], 'kai_tuft')
+face = join([head, nose, nose_bridge, mouth, *ears, *eye_parts, *brows], 'kai_face')
+hairm = hair
 top = join([hood, collar, *strings, *tips], 'kai_hood')
 feet_l = join(shoes_by_side[1], 'kai_shoe_l')
 feet_r = join(shoes_by_side[-1], 'kai_shoe_r')
@@ -537,18 +599,19 @@ def gl(v):
 
 
 hair_top = max((hair_v.co.z for hair_v in hairm.data.vertices), default=1.82)
-eyeL = on_head(0.044, EYE_Z, -0.012)
+eyeL = on_head(0.038, EYE_Z, -0.012)
+chin_z = HC.z - HR[2] * 0.808
 anchors = {
     'top': ('Head', gl((0, 0.0, hair_top))),
-    'mouth': ('Head', gl(on_head(0, 1.608, -0.004))),
-    'chin': ('Head', gl(on_head(0, 1.571, 0.0))),
+    'mouth': ('Head', gl(on_head(0, 1.612, -0.004))),
+    'chin': ('Head', gl(on_head(0, chin_z, 0.0))),
     'nose': ('Head', gl(nose_p)),
     'eye_l': ('Head', gl(eyeL)),
     'eye_r': ('Head', gl(Vector((-eyeL.x, eyeL.y, eyeL.z)))),
-    'ear_l': ('Head', gl((0.118, 0.012, 1.676))),
-    'ear_r': ('Head', gl((-0.118, 0.012, 1.676))),
-    'chest': ('Spine2', gl((0, -0.14, 1.36))),
-    'belly': ('Spine', gl((0, -0.15, 1.10))),
+    'ear_l': ('Head', gl((0.108, 0.012, 1.676))),
+    'ear_r': ('Head', gl((-0.108, 0.012, 1.676))),
+    'chest': ('Spine2', gl((0, -0.145, 1.36))),
+    'belly': ('Spine', gl((0, -0.145, 1.10))),
 }
 scene['nudgi'] = {'height': round(hair_top, 4), 'anchors': {k: {'bone': b, 'p': p} for k, (b, p) in anchors.items()}}
 
@@ -598,3 +661,7 @@ for view, loc in (('front', (0.0, -5.4, 1.0)), ('three-quarter', (2.6, -4.6, 1.1
     scene.render.filepath = os.path.join(OUT_DIR, f'preview-{view}.png')
     bpy.ops.render.render(write_still=True)
 print('KAI PREVIEWS', OUT_DIR)
+if OUT_BLEND:
+    os.makedirs(os.path.dirname(os.path.abspath(OUT_BLEND)), exist_ok=True)
+    bpy.ops.wm.save_as_mainfile(filepath=os.path.abspath(OUT_BLEND))
+    print('KAI BLEND', OUT_BLEND)

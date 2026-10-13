@@ -6,15 +6,19 @@ const { app, BrowserWindow, ipcMain, Tray, globalShortcut } = require('electron'
 const fs = require('node:fs');
 const path = require('node:path');
 const { sanitizeConfig } = require('../src/main/store');
+const { makeReminder } = require('../src/main/defaults');
 
 const welcome = !!process.env.AUDIT_WELCOME;
 const out = path.resolve(__dirname, '../output/audit');
 const dataDir = path.join(out, `user-data-${welcome ? 'welcome-' : ''}${Date.now()}`);
 fs.mkdirSync(dataDir, { recursive: true });
 const HOTKEY = 'CommandOrControl+Alt+F11';
+const auditWater = makeReminder('water', 'water');
+auditWater.schedule.from = auditWater.schedule.to = '00:00'; // outcome checks must also work outside daytime hours
 fs.writeFileSync(path.join(dataDir, 'config.json'), JSON.stringify(sanitizeConfig({
   settings: { avatarId: 'nova', userName: 'Audit', launchAtLogin: false, hotkey: HOTKEY, entrance: 'walk', sound: false, autoDismissSec: 15 },
   runtime: { onboarded: !welcome },
+  reminders: [auditWater],
 })));
 process.env.NUDGE_USER_DATA = dataDir;
 process.argv.push('--settings');
@@ -136,7 +140,11 @@ app.whenReady().then(async () => {
       await run(settings, 'document.querySelector("[data-section=reminders]")?.click(); document.querySelector("#rem-new").click()');
       await until(() => run(settings, 'return document.querySelectorAll(".tpl").length > 0'));
       await run(settings, '[...document.querySelectorAll(".tpl")].find((t) => /Call someone/.test(t.textContent)).click()');
-      check('template creates reminder', await until(async () => (await run(settings, 'return (await nudge.getState()).reminders.length')) === 2));
+      const created = await until(async () => {
+        const state = await run(settings, 'return await nudge.getState()');
+        return state.reminders.length === 2 && state.reminders.some(r => r.title === 'Call someone');
+      });
+      check('template creates reminder', created, JSON.stringify((await run(settings, 'return (await nudge.getState()).reminders')).map(r => ({ id: r.id, title: r.title }))));
       await run(settings, 'const i = document.querySelector("#f-question"); i.value = "Did you call Dad?"; i.dispatchEvent(new Event("input", { bubbles: true }))');
       check('editor autosaves', await until(async () => (await run(settings, 'return (await nudge.getState()).reminders.some((r) => r.question === "Did you call Dad?")')), 4000));
       await run(settings, 'const i = document.querySelector("#f-title"); i.value = ""; i.dispatchEvent(new Event("input", { bubbles: true }))');
@@ -193,7 +201,7 @@ app.whenReady().then(async () => {
       }
 
       // ---- 8. every settings section renders
-      for (const sec of ['reminders', 'buddy', 'general', 'today']) {
+      for (const sec of ['home', 'reminders', 'buddy', 'general', 'today']) {
         await run(settings, `document.querySelector("[data-section=${sec}]").click()`);
         await pause(400);
         const vis = await run(settings, `const el = document.querySelector('#sec-${sec}'); return !!el && !el.hidden && el.getBoundingClientRect().height > 50`);

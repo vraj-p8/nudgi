@@ -46,6 +46,7 @@ if (!window.nudge) {
       voice: false,
       autoDismissSec: 90,
       idleAware: true,
+      respectFullscreen: true,
       launchAtLogin: true,
     },
     reminders,
@@ -56,6 +57,7 @@ if (!window.nudge) {
       next: { water: Date.now() + 23 * 60000, call: null },
       laterStreak: { water: 0 },
       onboarded: true,
+      focus: { available: false, protected: false, reason: 'unsupported' },
     },
     meta: { version: '1.0.0-dev', isPackaged: false, platform: 'browser' },
   };

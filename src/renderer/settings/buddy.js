@@ -13,6 +13,7 @@ export function mountBuddy(root, app) {
   const live = new Map(); // avatar id -> engine instance (only while the section is visible)
   let active = false;
   let cardsKey = null;
+  let modelImportBusy = false;
 
   app.bind(root);
   const defaultColor = () => (AVATARS.find((a) => a.id === app.state.settings.avatarId) || AVATARS[0]).colors.primary;
@@ -37,10 +38,82 @@ export function mountBuddy(root, app) {
     $('#avatar-guide-toggle', root).setAttribute('aria-expanded', String(!guide.hidden));
   });
   $('#avatar-create', root).addEventListener('click', () => app.call('openAvatarGuide'));
+  const importStatus = h('p', { class: 'muted', role: 'status', 'aria-live': 'polite', hidden: true });
+  $('#avatar-guide', root).append(importStatus);
+  const setImportStatus = (message, error = false) => {
+    importStatus.textContent = message;
+    importStatus.hidden = !message;
+    importStatus.setAttribute('aria-live', error ? 'assertive' : 'polite');
+  };
+  const waitForModelPreview = async (av, timeoutMs = 15000) => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (av?.is3D && av.ready) return 'ready';
+      if (!av || av.avatarId !== 'me3d' || !av.is3D) return 'fallback';
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    return 'timeout';
+  };
+  const rollbackModelImport = async (revision) => {
+    const state = await app.call('rollbackAvatarModelImport', revision);
+    return !!state?.settings;
+  };
+
   $('#avatar-import', root).addEventListener('click', async (event) => {
     const button = event.currentTarget;
+    if (modelImportBusy) return;
+    modelImportBusy = true;
     button.disabled = true;
-    try { await app.call('pickAvatarModel'); } finally { button.disabled = false; }
+    button.setAttribute('aria-busy', 'true');
+    for (const pick of $$('.buddy-pick', cardsEl)) pick.disabled = true;
+    setImportStatus('Choose a GLB in the file window. Your current buddy stays selected while the preview loads.');
+    let revision = null;
+    try {
+      const state = await app.call('pickAvatarModel');
+      if (state === null) {
+        setImportStatus('No change. Your current buddy is still here.');
+        return;
+      }
+      if (!state?.meta?.avatarModelUrl) {
+        setImportStatus('The import did not finish. Your current buddy stays selected.', true);
+        return;
+      }
+
+      setImportStatus('Checking your new buddy in the live preview…');
+      revision = new URL(state.meta.avatarModelUrl).searchParams.get('v');
+      const preview = live.get('me3d');
+      const result = await waitForModelPreview(preview);
+      if (result !== 'ready') {
+        const restored = await rollbackModelImport(revision);
+        setImportStatus(restored
+          ? result === 'timeout'
+            ? 'The preview took too long to load. Your previous avatar is restored; try importing a fresh Avaturn GLB.'
+            : 'This model could not finish loading in the preview. Your previous avatar is restored; try a fresh Avaturn GLB.'
+          : 'The preview failed, and automatic restore could not finish. Choose Kai while you retry, and check your avatar folder for a recovery copy.', true);
+        return;
+      }
+
+      preview.play('wave');
+      const finished = await app.call('finishAvatarModelImport', revision);
+      if (!finished?.settings || finished.settings.avatarId !== 'me3d') {
+        const restored = await rollbackModelImport(revision);
+        setImportStatus(restored
+          ? 'Your new buddy could not be selected. Your previous avatar is restored; you can retry the import.'
+          : 'Your new buddy could not be selected, and automatic restore could not finish. Choose Kai while you retry, and check your avatar folder for a recovery copy.', true);
+        return;
+      }
+      setImportStatus('Your new buddy is ready. They’re waving from the cards above.');
+    } catch (err) {
+      const restored = revision ? await rollbackModelImport(revision) : false;
+      setImportStatus(restored
+        ? 'The preview could not be confirmed. Your previous avatar is restored; you can retry the import.'
+        : 'The import could not be confirmed. Your current buddy stays selected; check your avatar folder for a recovery copy before retrying.', true);
+    } finally {
+      modelImportBusy = false;
+      button.disabled = false;
+      button.removeAttribute('aria-busy');
+      for (const pick of $$('.buddy-pick', cardsEl)) pick.disabled = false;
+    }
   });
 
   radioGroup(cardsEl, (id) => {
@@ -118,6 +191,7 @@ export function mountBuddy(root, app) {
       const on = b.dataset.value === s.avatarId;
       b.setAttribute('aria-checked', String(on));
       b.tabIndex = on ? 0 : -1;
+      b.disabled = modelImportBusy;
     }
     live.forEach((av) => av.setColor(s.avatarColor));
     paintColor();

@@ -59,4 +59,16 @@ describe('tray status line', () => {
     assert.equal(status(none, NOW).text, 'No reminders on');
     assert.equal(status(state(), NOW).text, 'Nothing scheduled');
   });
+
+  it('shows focus protection without implying a manual pause can resume it', () => {
+    const s = state({ next: { water: NOW } });
+    s.settings = { respectFullscreen: true };
+    s.runtime.focus = { available: true, protected: true, reason: 'presentation' };
+    assert.deepEqual(status(s, NOW), { paused: false, text: 'Focus protected - reminders waiting' });
+    s.settings.respectFullscreen = false;
+    assert.equal(status(s, NOW).text, 'Next: Drink water due now');
+    s.settings.respectFullscreen = true;
+    s.runtime.pausedUntil = at(11);
+    assert.equal(status(s, NOW).paused, true, 'A manual pause takes precedence');
+  });
 });

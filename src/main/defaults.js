@@ -54,6 +54,7 @@ const DEFAULT_SETTINGS = Object.freeze({
   voice: false,
   autoDismissSec: 90,
   idleAware: true,
+  respectFullscreen: true,
   launchAtLogin: true,
 });
 

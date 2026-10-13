@@ -3,17 +3,39 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawn, spawnSync } = require('node:child_process');
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const asar = require('@electron/asar');
 const { sanitizeConfig } = require('../src/main/store');
 const root = path.resolve(__dirname, '..');
-const out = path.join(root, 'output/packaged-release');
+const executable = process.env.NUDGE_VERIFY_EXE || path.join(root, 'dist/win-unpacked/Nudgi.exe');
+const out = path.join(root, process.env.NUDGE_VERIFY_EXE ? 'output/installed-release' : 'output/packaged-release');
 const profile = path.join(out, `profile-${Date.now()}`);
 fs.mkdirSync(profile, { recursive: true });
 fs.writeFileSync(path.join(profile, 'config.json'), JSON.stringify(sanitizeConfig({ settings: {userName:'friend',hotkey:'',launchAtLogin:false,sound:false}, runtime:{onboarded:true} })));
-const child = spawn(path.join(root, 'dist/win-unpacked/Nudgi.exe'), ['--remote-debugging-port=0'], { windowsHide:true, env:{...process.env,NUDGE_USER_DATA:profile}, stdio:'ignore' });
+const child = spawn(executable, ['--remote-debugging-port=0'], { windowsHide:true, env:{...process.env,NUDGE_USER_DATA:profile}, stdio:'ignore' });
 const pause = ms => new Promise(r => setTimeout(r,ms));
 let socket;
 (async () => {
   try {
+    const archive = path.join(path.dirname(executable), 'resources/app.asar');
+    const members = asar.listPackage(archive).map(p => p.replace(/\\/g, '/').replace(/^\//, ''));
+    const models = members.filter(p => /\.glb$/i.test(p));
+    assert.deepEqual(models, ['src/renderer/shared/avatars/models/kai.glb'], 'Only original bundled Kai may ship');
+    const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
+    const sourceFiles = [];
+    function inspectDir(dir) {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const file = path.join(dir, entry.name);
+        if (entry.isDirectory()) inspectDir(file);
+        else {
+          const relative = path.relative(root, file).replace(/\\/g, '/');
+          if (relative.includes('/avatars/models/') && !relative.endsWith('/kai.glb')) continue;
+          assert.equal(hash(asar.extractFile(archive, path.normalize(relative))), hash(fs.readFileSync(file)), `Packaged source differs: ${relative}`);
+          sourceFiles.push(relative);
+        }
+      }
+    }
+    inspectDir(path.join(root, 'src'));
     const portFile = path.join(profile,'DevToolsActivePort');
     for(let i=0;i<100&&!fs.existsSync(portFile);i++) await pause(100);
     const port = Number(fs.readFileSync(portFile,'utf8').split('\n')[0]);
@@ -32,14 +54,21 @@ let socket;
     for(let i=0;i<100&&!await run('!!document.querySelector("#rem-cards .card")');i++)await pause(100);
     const state=await run('nudge.getState()');
     assert.equal(state.settings.avatarId,'nova');assert.equal(state.meta.avatarModelUrl,null);assert.equal(state.meta.isPackaged,true);
+    assert.ok(await run('!document.querySelector("#sec-home").hidden && !!document.querySelector("#home-stage")'), 'Packaged Home opens');
+    for(let i=0;i<100;i++) { if((await run('nudge.getState()')).runtime.focus?.available) break; await pause(100); }
+    const focus = (await run('nudge.getState()')).runtime.focus;
+    assert.equal(focus.available, true, 'Packaged native Windows focus probe loads');
     await run('document.querySelector("[data-section=buddy]").click()');await pause(500);
     assert.deepEqual(await run('[...document.querySelectorAll(".buddy-card")].map(c=>c.dataset.id)'),['nova']);
     await run('document.querySelector("#avatar-guide-toggle").click()');await pause(300);
     fs.writeFileSync(path.join(out,'settings.png'),Buffer.from((await send('Page.captureScreenshot')).data,'base64'));
-    fs.writeFileSync(path.join(out,'verification.json'),JSON.stringify({result:'PASS',version:state.meta.version,defaultAvatar:state.settings.avatarId,personalModelIncluded:false},null,2));
-    console.log('PACKAGED APP PASS: opens settings, Kai-only fresh profile, guide renders');
+    fs.writeFileSync(path.join(out,'verification.json'),JSON.stringify({result:'PASS',version:state.meta.version,defaultAvatar:state.settings.avatarId,personalModelIncluded:false,models,sourceMatches:sourceFiles.length,focus},null,2));
+    console.log('PACKAGED APP PASS: Home opens, native focus probe loads, only Kai ships, runtime bytes match source');
   } finally {
     socket?.close();
     if(child.pid)spawnSync('taskkill',['/PID',String(child.pid),'/T','/F'],{windowsHide:true,stdio:'ignore'});
   }
-})().catch(e=>{console.error(e);process.exitCode=1;});
+})().catch(e=>{
+  fs.writeFileSync(path.join(out,'verification.json'),JSON.stringify({result:'FAIL',error:String(e.stack || e)},null,2));
+  console.error(e);process.exitCode=1;
+});

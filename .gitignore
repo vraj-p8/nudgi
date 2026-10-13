@@ -8,6 +8,8 @@ output/
 .claude/settings.local.json
 .DS_Store
 Thumbs.db
+__pycache__/
+*.pyc
 src/renderer/shared/avatars/models/*.glb
 HANDOFF.md
 docs/SPEC*.md

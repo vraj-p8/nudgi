@@ -48,6 +48,9 @@ function pausedLabel(until, now) {
 function status(state, now = Date.now()) {
   const { reminders, runtime } = state;
   if (runtime.pausedUntil && runtime.pausedUntil > now) return { paused: true, text: pausedLabel(runtime.pausedUntil, now) };
+  if (state.settings?.respectFullscreen && runtime.focus?.protected) {
+    return { paused: false, text: 'Focus protected - reminders waiting' };
+  }
   let best = null;
   for (const r of reminders) {
     const next = runtime.next[r.id];

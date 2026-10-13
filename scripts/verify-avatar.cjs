@@ -3,7 +3,10 @@ const { app, BrowserWindow } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const out = path.resolve(__dirname, '../output/avatar');
+const { pathToFileURL } = require('node:url');
+const model = path.resolve(process.env.NUDGE_TEST_MODEL || path.join(__dirname, '../src/renderer/shared/avatars/models/kai.glb'));
+const modelUrl = pathToFileURL(model).href;
+const out = path.resolve(__dirname, process.env.NUDGE_TEST_MODEL ? '../output/avatar-imported' : '../output/avatar-kai');
 app.setPath('userData', path.join(out, 'user-data'));
 app.disableHardwareAcceleration();
 const errors = [];
@@ -24,7 +27,7 @@ app.whenReady().then(async () => {
   };
   fs.mkdirSync(out, { recursive: true });
   try {
-    await win.loadFile(path.resolve(__dirname, '../src/renderer/dev/avatar3d.html'));
+    await win.loadFile(path.resolve(__dirname, '../src/renderer/dev/avatar3d.html'), { query: { model: modelUrl } });
     for (let i = 0; i < 300 && !await run('return !!window.avatarLab?.ready'); i++) await pause(100);
     assert.equal(await run('return window.avatarLab?.ready'), true, `3D load failed: ${errors.join('\n')}`);
     await run('avatarLab.timeScale = 0; avatarLab.pose("present"); await avatarLab.advance(1500)');
@@ -114,7 +117,7 @@ app.whenReady().then(async () => {
     await run('avatarLab.x = 350');
     for (const id of ['nova', 'me3d']) {
       await run('window.cancelledDone = false; avatarLab.play("stretch").then(() => window.cancelledDone = true)');
-      await run(`avatarLab.setAvatar(${JSON.stringify(id)}); avatarLab.timeScale = 0`);
+      await run(`avatarLab.setAvatar(${JSON.stringify(id)}, ${id === 'me3d' ? JSON.stringify(modelUrl) : 'undefined'}); avatarLab.timeScale = 0`);
       if (id === 'me3d') {
         for (let i = 0; i < 100 && !await run('return avatarLab.ready'); i++) await pause(100);
         assert.equal(await run('return avatarLab.ready'), true);

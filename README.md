@@ -50,27 +50,31 @@ question you wrote: *"Hey, Vraj - did you drink water?"*. Answer **YES** and it 
 
 The buddy only ever says the text you configure. Everything runs locally on your PC.
 
-<p align="center"><img src="docs/images/buddy-guide.png" width="720" alt="Nudgi settings - Buddy section with the 3D Kai card, accent colours and size options"></p>
+<p align="center"><img src="docs/images/home.png" width="900" alt="Nudgi Home with the adult 3D Kai, live reminder preview, quick controls and daily progress"></p>
 
 ## Features
 
+- **Start with a small check-in.** Home lets you try your buddy and speech bubble before changing anything. Set
+  your name, choose a cadence, adjust active hours, and see your next check-in and today's progress in one place.
 - **Reminders you write.** Greeting, question, button labels and replies are all yours. Start from templates
   (water, call someone, stretch, eye break, posture, walk, vitamins, breathing) or a blank reminder.
 - **Flexible schedules.** Every N minutes or at fixed times, with active hours, weekdays, snooze length and a
   daily goal with a progress meter (for example 💧 5 / 8 today).
-- **Kai, a 3D buddy.** Rigged in Blender, animated procedurally: profile walking, turning to face you, drinking,
+- **Kai, a 3D buddy.** Adult proportions, a defined face and a short quiff, rigged in Blender and animated procedurally: profile walking, turning to face you, drinking,
   cheering and throwing the umbrella. A 2D Kai takes over automatically if 3D graphics are unavailable.
-- **Your own avatar.** Import an Avaturn GLB and it walks, holds the bottle and reacts just like Kai.
+- **Your own avatar.** Import an Avaturn T-pose GLB with clear loading feedback and a live render check before
+  selection. Failed imports restore your previous avatar. It walks, holds the bottle and reacts just like Kai.
 - **Personality without noise.** Your buddy looks toward your cursor, reacts to petting and pokes, has three entrance
-  styles, and shows a rain cloud if you keep pressing "later" (it never adds words you did not write).
+  styles, greets you, settles into a quiet waiting gesture, and waves goodbye. A rain cloud can appear if you keep
+  pressing "later" (it never adds words you did not write). Reduced motion replaces the umbrella drop with a calm walk.
 - **Stays out of the way.** Click-through overlay that never steals focus, waits while you are away or the screen
-  is locked, pause from the tray, summon with **Ctrl+Alt+B**.
+  is locked, waits during Windows fullscreen apps and presentations, pause from the tray, summon with **Ctrl+Alt+B**.
 - **Customizable.** Buddy size, side of the screen, accent colour, bubble style, sounds, optional voice and
   launch at sign-in.
 
 ## Install
 
-1. Download **Nudgi Setup 1.2.2.exe** (or the portable EXE) from the
+1. Download **Nudgi Setup 1.3.0.exe** (or the portable EXE) from the
    [latest release](https://github.com/vraj-p8/nudgi/releases/latest).
 2. Run the installer and open **Nudgi** from the Start menu or the desktop shortcut.
 3. Kai introduces himself, then reminds you to drink water every 45 minutes until you change it.
@@ -88,8 +92,14 @@ checksums in `SHA256SUMS.txt`. Updating keeps your reminders, statistics, settin
 | Test a reminder | Settings → Reminders → open a reminder → **Test on desktop** |
 | Quit | Tray → **Quit Nudgi** (closing the settings window keeps reminders running) |
 
-Settings has four sections: **Reminders** (with a live preview of your buddy and bubble), **Buddy**, **General**
-and **Today** (daily progress, 7-day chart and streaks).
+The app opens on **Home**: try the live preview, pick a reminder, and set your rhythm. Answers in Home and
+**Try on my desktop** are demos; they do not count toward your goal or reschedule a reminder.
+
+Use **Reminders** for the full editor, **Buddy** for your avatar, **General** for behavior, and **Today** for
+daily progress, the 7-day chart and streaks. Fullscreen protection holds scheduled visits until Windows reports
+that interruptions are allowed, including Windows quiet time after a first sign-in or OS upgrade. Manual demos
+and summons still work. If detection is unavailable, Home says so
+and you can pause manually. This uses Windows notification state; it does not inspect window titles or your activity.
 
 ## Bring your own 3D avatar
 
@@ -121,6 +131,8 @@ End-to-end checks run the real app in an isolated profile under `output/`:
 
 ```powershell
 .\node_modules\.bin\electron.cmd scripts/audit.cjs            # outcomes, stats, tray, hotkey, settings, validation
+.\node_modules\.bin\electron.cmd scripts/verify-home.cjs      # Home, demo isolation, quick setup, responsive layout
+.\node_modules\.bin\electron.cmd scripts/verify-focus.cjs     # actual Windows fullscreen hold and release
 .\node_modules\.bin\electron.cmd scripts/verify-desktop.cjs   # walk / drop / peek entrances and answers
 .\node_modules\.bin\electron.cmd scripts/verify-kai.cjs       # 2D Kai gait, landing and umbrella throw
 .\node_modules\.bin\electron.cmd scripts/verify-avatar.cjs    # 3D motion, props and avatar switching

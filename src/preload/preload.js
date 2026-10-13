@@ -22,6 +22,8 @@ contextBridge.exposeInMainWorld('nudge', {
   testReminder: (reminder) => ipcRenderer.invoke('reminder:test', reminder),
   pickAvatarImage: () => ipcRenderer.invoke('avatar:pick'),
   pickAvatarModel: () => ipcRenderer.invoke('avatar:model'),
+  finishAvatarModelImport: (revision) => ipcRenderer.invoke('avatar:model:finish', revision),
+  rollbackAvatarModelImport: (revision) => ipcRenderer.invoke('avatar:model:rollback', revision),
   openAvatarGuide: () => ipcRenderer.invoke('avatar:guide'),
   clearAvatarImage: () => ipcRenderer.invoke('avatar:clear'),
   setPause: (untilMs) => ipcRenderer.invoke('pause:set', untilMs),

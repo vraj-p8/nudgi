@@ -23,6 +23,35 @@ body {
   will-change: transform;
 }
 
+#stage .nb-avatar.nb-arrival::after {
+  content: '';
+  position: absolute;
+  z-index: 1;
+  left: 50%;
+  bottom: 1%;
+  width: 52%;
+  height: 7%;
+  border: 1px solid color-mix(in srgb, var(--nb-arrival-accent, #38d3ee), transparent 32%);
+  border-radius: 50%;
+  box-shadow: 0 0 12px color-mix(in srgb, var(--nb-arrival-accent, #38d3ee), transparent 78%);
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(-50%) scale(0.76);
+  animation: nb-arrival-ring 520ms cubic-bezier(0.18, 0.7, 0.2, 1) both;
+}
+
+@keyframes nb-arrival-ring {
+  18% { opacity: 0.42; }
+  100% { opacity: 0; transform: translateX(-50%) scale(1.32); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #stage .nb-avatar.nb-arrival::after {
+    display: none;
+    animation: none;
+  }
+}
+
 /* ---- browser dev mode only: a faux dark code-editor desktop so previews read like the real thing ---- */
 html.nb-dev body {
   background: #0b0d12;

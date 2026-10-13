@@ -3,7 +3,8 @@ import { POSE_NAMES_3D, ACTIONS_3D } from '../shared/avatar-3d.js';
 
 const $ = (id) => document.getElementById(id);
 const floor = $('floor');
-const av = createAvatar(floor, { height: 360, avatarId: 'me3d', prop: 'bottle' });
+const modelUrl = new URLSearchParams(location.search).get('model') || undefined;
+const av = createAvatar(floor, { height: 360, avatarId: 'me3d', customUrl: modelUrl, prop: 'bottle' });
 window.avatarLab = av;
 const options = (id, items) => {
   for (const item of items) {

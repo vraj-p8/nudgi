@@ -229,7 +229,7 @@ class Scheduler {
    * @param {object} o
    * @param {() => {settings, reminders, stats, runtime}} o.getData  live config (mutated in place)
    * @param {() => number} [o.now]                                   injected clock
-   * @param {() => {locked?, idleSec?, busy?, lastRunEndedAt?}} [o.env]  environment probe
+   * @param {() => {locked?, idleSec?, busy?, focusProtected?, focusPending?, lastRunEndedAt?}} [o.env]  environment probe
    * @param {(reminder, info) => void} [o.onFire]                    a reminder is due and nothing blocks it
    * @param {(reason: string) => void} [o.onChange]                  runtime/stats changed → persist + broadcast
    * @param {{setInterval, clearInterval}} [o.timers]
@@ -342,13 +342,44 @@ class Scheduler {
     return !(now - next <= TIMING.windowGraceMs && isActiveAt(r, next));
   }
 
-  /** Why nothing may fire right now (null = free to fire). */
-  blockedBy(now = this.now()) {
+  policyBlock(now, env) {
     const { settings, runtime } = this.getData();
     if (runtime.pausedUntil !== null && runtime.pausedUntil > now) return 'paused';
-    const env = this.env() || {};
     if (env.locked) return 'locked';
     if (settings.idleAware && env.idleSec >= TIMING.idleBlockSec) return 'idle';
+    if (settings.respectFullscreen && (env.focusProtected || env.focusPending)) return 'focus';
+    return null;
+  }
+
+  /** Checks policies that still apply after a scheduled run has entered the display queue. */
+  queuedAutoBlockedBy(now = this.now(), env = this.env() || {}) {
+    return this.policyBlock(now, env);
+  }
+
+  /** Re-check a held visit after focus/pause clears; edits and active hours may have changed meanwhile. */
+  takeQueued(id, now = this.now()) {
+    const data = this.getData();
+    const r = data.reminders.find(item => item.id === id);
+    const next = data.runtime.next[id];
+    if (!r || !r.enabled || !Number.isFinite(next) || next > now) {
+      this.inflight.delete(id);
+      return false;
+    }
+    if (this.isStale(r, next, now)) {
+      this.inflight.delete(id);
+      data.runtime.next[id] = computeNext(r, now);
+      this.onChange('queue');
+      return false;
+    }
+    this.begin(id, { manual: false });
+    return true;
+  }
+
+  /** Why nothing may fire right now (null = free to fire). */
+  blockedBy(now = this.now()) {
+    const env = this.env() || {};
+    const queueBlock = this.queuedAutoBlockedBy(now, env);
+    if (queueBlock) return queueBlock;
     if (env.busy || this.inflight.size) return 'busy';
     if (env.lastRunEndedAt && now - env.lastRunEndedAt < TIMING.runGapMs) return 'cooldown';
     return null;

@@ -146,8 +146,15 @@ describe('sanitizeConfig', () => {
   it('fills a missing config with defaults', () => {
     const c = sanitizeConfig({});
     assert.deepEqual(c.settings, { ...D.DEFAULT_SETTINGS });
+    assert.equal(c.settings.respectFullscreen, true);
     assert.deepEqual(c.reminders.map((r) => r.id), ['water']);
     assert.deepEqual(c.runtime, { pausedUntil: null, next: { water: null }, laterStreak: {}, onboarded: false });
+  });
+
+  it('adds fullscreen protection when migrating older saved settings', () => {
+    const c = sanitizeConfig({ settings: { idleAware: false } });
+    assert.equal(c.settings.idleAware, false);
+    assert.equal(c.settings.respectFullscreen, true);
   });
 
   it('repairs a malformed config', () => {
@@ -207,6 +214,11 @@ describe('sanitizeSettingsPatch', () => {
   it('only allows the custom avatar once an image exists', () => {
     assert.deepEqual(sanitizeSettingsPatch({ avatarId: 'custom' }, { customAvatar: null }), {});
     assert.deepEqual(sanitizeSettingsPatch({ avatarId: 'custom' }, { customAvatar: { url: 'file:///x' } }), { avatarId: 'custom' });
+  });
+
+  it('accepts only boolean fullscreen protection changes', () => {
+    assert.deepEqual(sanitizeSettingsPatch({ respectFullscreen: false }, D.DEFAULT_SETTINGS), { respectFullscreen: false });
+    assert.deepEqual(sanitizeSettingsPatch({ respectFullscreen: 'yes' }, D.DEFAULT_SETTINGS), {});
   });
 
   it('survives hostile payloads', () => {

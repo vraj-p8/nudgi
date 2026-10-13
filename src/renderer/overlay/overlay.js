@@ -23,7 +23,19 @@ const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 // Read-only diagnostics for the Electron verification runner and avatar studio.
 export function inspectOverlay() {
-  return { phase: current?.phase, action: av?.action, busy: av?.busy, x: av?.x, ready: av?.ready, rig: av?.inspect?.() };
+  return {
+    phase: current?.phase,
+    requestedEntrance: current?.requestedEntrance,
+    entrance: current?.entrance,
+    motion: current?.motion,
+    avatarId: av?.avatarId,
+    is3D: av?.is3D,
+    action: av?.action,
+    busy: av?.busy,
+    x: av?.x,
+    ready: av?.ready,
+    rig: av?.inspect?.(),
+  };
 }
 const readMs = (text) => clamp(1300 + String(text).length * 45, 1800, 4200);
 
@@ -45,6 +57,9 @@ function makeController(run) {
   const ctl = {
     run,
     phase: 'enter',
+    requestedEntrance: null,
+    entrance: null,
+    motion: 'preparing',
     outcome: null,
     responded: false,
     aborted: false,
@@ -123,6 +138,8 @@ function prepare(run) {
   }
   av.stop();
   av.fx('clear');
+  av.el.classList.remove('nb-arrival');
+  av.el.style.setProperty('--nb-arrival-accent', avatar.color || av.def.colors?.primary || '#38d3ee');
   av.setProp(reminder.prop || 'none', reminder.emoji);
   av.setMood('neutral');
   av.pose('idle', { duration: 1 });
@@ -164,6 +181,14 @@ function placeBubble() {
   });
 }
 
+function pulseArrival(ctl) {
+  if (reduced()) return;
+  av.el.classList.remove('nb-arrival');
+  void av.el.offsetWidth;
+  av.el.classList.add('nb-arrival');
+  ctl.later(() => av?.el?.classList.remove('nb-arrival'), 560);
+}
+
 // ------------------------------------------------------------------------------------------------ the run
 async function perform(ctl) {
   const { run } = ctl;
@@ -181,10 +206,9 @@ async function perform(ctl) {
     // ---- arrive & ask ----
     setPhase(ctl, 'arrive');
     av.setFacing(0);
-    const hour = new Date().getHours();
-    const night = hour >= 22 || hour < 6;
-    if (!night && hour < 10 && !reduced()) await guard(ctl, av.play('stretch'));
-    await guard(ctl, av.pose('present', { duration: 420 }));
+    ctl.motion = 'settle';
+    await guard(ctl, av.pose('present', { duration: reduced() ? 1 : 220 }));
+    pulseArrival(ctl);
     placeBubble();
     sfx.play('chime');
     const greeting = say('greeting');
@@ -192,6 +216,12 @@ async function perform(ctl) {
     if (s.voice) {
       const spoken = greeting && question ? `${greeting}${/[.!?…,]$/.test(greeting) ? '' : ','} ${question}` : greeting || question;
       speak(spoken, { enabled: true, volume: s.volume }).catch(() => {});
+    }
+    if (!reduced()) {
+      ctl.motion = 'greeting-wave';
+      av.play('wave').then(() => {
+        if (current === ctl && ctl.motion === 'greeting-wave') ctl.motion = 'present';
+      }).catch(() => {});
     }
     const shown = bubble.show({
       greeting,
@@ -203,12 +233,13 @@ async function perform(ctl) {
     });
     setPhase(ctl, 'ask');
     shown.then(() => countdown(ctl, Number(s.autoDismissSec) || 0));
-    scheduleIdle(ctl, night);
+    scheduleIdle(ctl);
 
     const outcome = await guard(ctl, ctl.answerP);
     stopSpeaking();
     respondOnce(ctl, outcome);
     setPhase(ctl, 'react');
+    ctl.motion = `reaction-${outcome}`;
 
     if (outcome === 'yes') await reactYes(ctl, r, vars, say, welcome);
     else if (outcome === 'later') await (welcome ? reactCustomize(ctl, say) : reactLater(ctl, say, vars));
@@ -231,6 +262,7 @@ function finish(ctl) {
     av.stop();
     av.fx('clear');
     av.lookAt(null);
+    av.el.classList.remove('nb-arrival');
     av.el.style.visibility = 'hidden';
   }
   bubble.hide();
@@ -248,17 +280,21 @@ async function enter(ctl, s) {
   const W = stage.clientWidth;
   const H = stage.clientHeight;
   const w = av.width;
-  const k = av.height / 250;
   const left = s.side === 'left';
   const stand = standX(s.side);
   const dir = left ? 1 : -1; // travel direction while entering
   const offX = left ? -w * 1.35 : W + w * 0.35;
 
-  let kind = s.entrance;
+  const requested = s.entrance;
+  let kind = requested;
+  ctl.requestedEntrance = requested;
+  if (reduced() && kind === 'drop') kind = 'walk';
   if (kind !== 'walk' && kind !== 'drop' && kind !== 'peek') {
     const p = Math.random();
     kind = p < 0.5 ? 'walk' : p < 0.75 ? 'drop' : 'peek';
   }
+  ctl.entrance = kind;
+  ctl.motion = `enter-${kind}`;
 
   if (kind === 'drop') {
     av.x = stand;
@@ -268,9 +304,12 @@ async function enter(ctl, s) {
     av.el.style.visibility = '';
     sfx.play('whoosh', { pan: pan() });
     const descentMs = clamp((H + av.height * 0.4 - GROUND) / (av.height * 1.35) * 1000, 1800, 2300);
+    ctl.motion = 'canopy-descent';
     await guard(ctl, av.glideTo({ y: GROUND }, { ms: descentMs * (reduced() ? 0.6 : 1), ease: 'canopy', sway: reduced() ? 0 : 14 }));
     sfx.play('step', { pan: pan() });
+    ctl.motion = 'landing';
     await guard(ctl, av.play('land', { umbrella: true }));
+    ctl.motion = 'umbrella-throw';
     await guard(ctl, av.play('throwUmbrella', { dir: left ? -1 : 1 }));
     // Kai's base pose still holds the canopy grip; settle it now that the umbrella is gone.
     if (!av.is3D) av.pose('idle', { duration: 420 });
@@ -278,23 +317,34 @@ async function enter(ctl, s) {
   }
 
   av.y = GROUND;
-  av.x = offX;
+  const peekX = left ? -w * 0.55 : W - w * 0.45;
+  av.x = kind === 'peek' && reduced() ? peekX : offX;
   av.setFacing(dir);
-  // Settle the previous exit and orient offscreen before revealing the next entrance.
-  await guard(ctl, av.pose(kind === 'peek' ? 'peek' : 'idle', { duration: reduced() ? 120 : 420 }));
+  // Set the first readable pose offscreen, then let the buddy lean into view before walking over.
+  await guard(ctl, av.pose(kind === 'peek' || !reduced() ? 'peek' : 'idle', { duration: 1 }));
   av.el.style.visibility = '';
   if (kind === 'peek') {
-    const peekX = left ? -w * 0.55 : W - w * 0.45;
-    await av.pose('peek', { duration: 1 });
-    await guard(ctl, av.glideTo({ x: peekX }, { ms: 650, ease: 'out' }));
-    await guard(ctl, av.play('lookAround'));
-    await guard(ctl, av.pose('idle', { duration: 480 }));
-    await guard(ctl, av.walkTo(stand, { speed: walkSpeed(Math.abs(stand - peekX), 1.8) }));
+    if (!reduced()) {
+      ctl.motion = 'peek-reveal';
+      await guard(ctl, av.glideTo({ x: peekX }, { ms: 480, ease: 'out' }));
+      ctl.motion = 'peek-glance';
+      await guard(ctl, sleep(120));
+    }
+    await guard(ctl, av.pose('idle', { duration: reduced() ? 1 : 180 }));
+    ctl.motion = 'walk-in';
+    await guard(ctl, av.walkTo(stand, { speed: walkSpeed(Math.abs(stand - peekX), reduced() ? 1.2 : 1.55) }));
     av.setFacing(0);
     return;
   }
 
-  await guard(ctl, av.walkTo(stand, { speed: walkSpeed(Math.abs(stand - offX), 2.1) }));
+  if (!reduced()) {
+    const reveal = left ? -w + av.width * 0.18 : W - av.width * 0.18;
+    ctl.motion = 'edge-reveal';
+    await guard(ctl, av.glideTo({ x: reveal }, { ms: 320, ease: 'out' }));
+    await guard(ctl, av.pose('idle', { duration: 180 }));
+  }
+  ctl.motion = 'walk-in';
+  await guard(ctl, av.walkTo(stand, { speed: walkSpeed(Math.abs(stand - av.x), reduced() ? 1.2 : 1.7) }));
 }
 
 // ------------------------------------------------------------------------------------------------ waiting
@@ -316,22 +366,18 @@ function countdown(ctl, seconds) {
   tick();
 }
 
-// Occasional micro-acts while waiting for an answer (yawns late at night).
-function scheduleIdle(ctl, night) {
-  const beat = () => {
-    if (ctl.phase !== 'ask' || ctl.outcome) return;
-    if (!av.busy && performance.now() > pet.cooldown) {
-      const roll = Math.random();
-      if (night && roll < 0.5) av.play('yawn');
-      else if (roll < 0.65) av.play('lookAround');
-      else {
-        av.pose('think', { duration: 420 });
-        ctl.later(() => ctl.phase === 'ask' && !ctl.outcome && av.pose('present', { duration: 420 }), 1600);
-      }
-    }
-    ctl.later(beat, rand(7000, 11000));
-  };
-  ctl.later(beat, rand(6000, 9000));
+// One quiet posture while waiting; the buddy never loops attention cues.
+function scheduleIdle(ctl) {
+  ctl.later(() => {
+    if (reduced() || ctl.phase !== 'ask' || ctl.outcome || ctl.aborted || av.busy || performance.now() < pet.cooldown) return;
+    ctl.motion = 'quiet-think';
+    av.pose('think', { duration: 320 });
+    ctl.later(() => {
+      if (ctl.phase !== 'ask' || ctl.outcome || ctl.aborted) return;
+      ctl.motion = 'present';
+      av.pose('present', { duration: 360 });
+    }, 820);
+  }, rand(7800, 9800));
 }
 
 // ------------------------------------------------------------------------------------------------ reactions
@@ -419,12 +465,18 @@ async function reactDismiss(ctl) {
 
 async function exit(ctl, mood) {
   setPhase(ctl, 'exit');
-  av.pose(mood === 'sad' ? 'sad' : 'idle', { duration: 320 });
   const W = stage.clientWidth;
   const w = av.width;
   const toLeft = av.x + w / 2 < W / 2;
   const target = toLeft ? -w * 1.35 : W + w * 0.35;
-  const secs = mood === 'sad' ? 4.2 : 2.4;
+  const dir = toLeft ? -1 : 1;
+  const calm = reduced();
+  ctl.motion = 'farewell-turn';
+  av.setFacing(dir);
+  await guard(ctl, av.pose(mood === 'sad' ? 'sad' : calm ? 'idle' : 'wave', { duration: calm ? 1 : 240 }));
+  if (!calm) await guard(ctl, sleep(120));
+  const secs = mood === 'sad' ? 2.6 : 2.05;
+  ctl.motion = 'farewell-walk';
   await guard(ctl, av.walkTo(target, { mood, speed: walkSpeed(Math.abs(target - av.x), secs, mood) }));
 }
 

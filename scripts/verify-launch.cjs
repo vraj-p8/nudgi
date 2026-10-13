@@ -16,7 +16,7 @@ const settings = () => BrowserWindow.getAllWindows().find(w => w.webContents.get
 async function ready() {
   for (let i = 0; i < 100; i++) {
     const w = settings();
-    if (w?.isVisible() && await w.webContents.executeJavaScript('!!document.querySelector("#rem-cards .card")')) return w;
+    if (w?.isVisible() && await w.webContents.executeJavaScript('!!document.querySelector("#home-stage") && !document.querySelector("#sec-home").hidden')) return w;
     await pause(100);
   }
   throw new Error('Settings did not open');

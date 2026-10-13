@@ -178,9 +178,16 @@ async function fetchArrayBuffer(url) {
 
 // One parsed template per model URL (Kai and an imported avatar can be on screen together, e.g. in settings).
 const templates = new Map();
+const MAX_CACHED_MODELS = 3;
+export const modelCacheSize = () => templates.size;
 let templateUsers = 0;
 function loadTemplate(modelUrl = MODEL_URL) {
-  if (templates.has(modelUrl)) return templates.get(modelUrl);
+  if (templates.has(modelUrl)) {
+    const cached = templates.get(modelUrl);
+    templates.delete(modelUrl);
+    templates.set(modelUrl, cached);
+    return cached;
+  }
   const templateP = (async () => {
     await loadLib();
     const buf = await fetchArrayBuffer(modelUrl);
@@ -200,9 +207,14 @@ function loadTemplate(modelUrl = MODEL_URL) {
   })();
   templateP.catch((e) => {
     console.error('[avatar-3d] model failed to load', e);
-    templates.delete(modelUrl);
+    if (templates.get(modelUrl) === templateP) templates.delete(modelUrl);
   });
   templates.set(modelUrl, templateP);
+  while (templates.size > MAX_CACHED_MODELS) {
+    // Live avatars retain their own scene references. Only drop the cache reference;
+    // disposing shared geometry/textures here would break a buddy already on screen.
+    templates.delete(templates.keys().next().value);
+  }
   return templateP;
 }
 
@@ -1765,8 +1777,10 @@ class Avatar3D {
       // A' = A · W0 · Rlocal · W0⁻¹
       _q2.copy(hand.W0).multiply(_q1).multiply(_q3.copy(hand.W0).invert());
       Ah.multiply(_q2);
-      // a share of the twist travels up the forearm (no twist bones in this rig)
-      if (wt) A[limb.b].premultiply(_q1.setFromAxisAngle(f, wt * 0.35 * D2R * (side === 'L' ? 1 : -1) * 0));
+      // Share the free hand's twist up its forearm without moving either IK endpoint.
+      // Ah is already solved, so its world palm orientation stays intentional; the local wrist
+      // takes the compensating share. Keep the prop hand's calibrated grip unchanged.
+      if (side === 'L' && wt) A[limb.b].premultiply(_q1.setFromAxisAngle(f, wt * 0.35 * D2R));
     }
     // palm centre anchor + spout (R)
     const palm = _v4.set(hand.cx, hand.knY - 0.02, hand.palmZ + 0.02).applyQuaternion(hand.W0).applyQuaternion(Ah).add(P[limb.c]);
@@ -3113,8 +3127,15 @@ export function createAvatar3D(host, opts = {}) {
       out.propRenderScale = a._prop?.group.scale.x;
       out.thrown = a._thrown ? {position: v(a._thrown.object.position), velocity:v(a._thrown.velocity), age:a._thrown.age} : null;
       out.rotations = {};
-      for (const n of ['Hips', 'Head', 'LeftArm', 'LeftForeArm', 'RightArm', 'RightForeArm', 'LeftUpLeg', 'LeftLeg', 'RightUpLeg', 'RightLeg']) {
+      for (const n of ['Hips', 'Head', 'LeftArm', 'LeftForeArm', 'LeftHand', 'RightArm', 'RightForeArm', 'RightHand', 'LeftUpLeg', 'LeftLeg', 'RightUpLeg', 'RightLeg']) {
         out.rotations[n] = a._bones[n].quaternion.toArray();
+      }
+      out.wristLocalDeltaDeg = {};
+      for (const [side, name] of [['L', 'LeftHand'], ['R', 'RightHand']]) {
+        const q = a._bones[name].quaternion;
+        const restQ = a._rest.bones[name].lq;
+        const dot = Math.min(1, Math.abs(q.dot(restQ)));
+        out.wristLocalDeltaDeg[side] = +(2 * Math.acos(dot) / D2R).toFixed(2);
       }
       return out;
     },

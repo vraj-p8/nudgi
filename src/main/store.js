@@ -171,6 +171,7 @@ function cleanSetting(key, value, ctx) {
     case 'sound':
     case 'voice':
     case 'idleAware':
+    case 'respectFullscreen':
     case 'launchAtLogin':
       return cleanBool(value);
     default:

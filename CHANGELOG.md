@@ -3,6 +3,30 @@
 All notable changes to Nudgi are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.3.0] - 2026-10-13
+
+### Added
+- Home with a live buddy and speech bubble, safe practice answers, desktop demos, next check-in and daily progress.
+- Quick controls for your name, 30/45/60/90 minute intervals and active hours. Existing words, weekdays and other
+  reminder details are preserved; fixed-time schedules stay in the full editor.
+- Windows fullscreen and presentation protection for scheduled reminders, with an honest detection status and
+  manual pause fallback. Manual demos and summons remain available.
+- Focus-monitor unit checks and an isolated Electron verifier for Home, persistence and demo isolation.
+
+### Changed
+- Normal launches open Home. All reminder, buddy, general and statistics tools remain in the sidebar.
+- Kai has adult proportions, a smaller face, a defined nose and jaw, and a clean short quiff. The original
+  procedural rig and supported reminder actions are preserved.
+- Visits have a brief edge reveal, arrival cue, greeting, quiet waiting gesture and quicker farewell.
+  The same sequence works with imported avatars; reduced motion uses a calm walk instead of an umbrella drop.
+
+### Fixed
+- The free hand shares gesture twist with the forearm, reducing unnatural wrist bending while preserving the
+  bottle hand's grip. Both bundled Kai and imported avatars use the same fix.
+- Avatar imports validate the complete rig and embedded model data, confirm a live render before selection, and
+  restore the previous model when a preview fails. Loading, cancellation and errors have visible feedback.
+- Reminders held in the queue are checked again against active hours and schedule edits before appearing.
+
 ## [1.2.2] - 2026-10-06
 
 ### Fixed

@@ -21,6 +21,7 @@ app.whenReady().then(async () => {
     const w = BrowserWindow.getAllWindows().find(w => w.webContents.getURL().includes('/settings/'));
     await until(() => run(w, 'return !!document.querySelector("#rem-cards .card")'), 'cards');
     assert.equal((await run(w, 'return await nudge.getState()')).settings.avatarId, 'nova');
+    await run(w, 'document.querySelector("[data-section=reminders]").click()');
     for (const width of [900, 1100]) {
       w.setSize(width, 760); await pause(300);
       assert.ok(await run(w, `return [...document.querySelectorAll('.card')].every(c=>{
@@ -36,7 +37,7 @@ app.whenReady().then(async () => {
     const motion = await run(w, `
       const {createAvatar}=await import('../shared/avatar-engine.js');
       const host=document.createElement('div');Object.assign(host.style,{position:'fixed',inset:'60px 0 0',background:'#eef3fa',zIndex:'99'});document.body.append(host);
-      const av=createAvatar(host,{avatarId:'nova',height:360,timeScale:0,prop:'bottle'});av.x=80;av.y=10;
+      const av=createAvatar(host,{avatarId:'nova',flat:true,height:360,timeScale:0,prop:'bottle'});av.x=80;av.y=10;
       await av.advance(1000);const walk=av.walkTo(620,{speed:180});const samples=[];
       for(let i=0;i<240;i++){await av.advance(1000/60);const leg=host.querySelector('[data-part=legL]');samples.push({x:av.x,transform:leg.getAttribute('transform')});}
       await walk; window.kaiMotion={av,host};
@@ -60,6 +61,6 @@ app.whenReady().then(async () => {
     }
     assert.deepEqual(errors, []);
     fs.writeFileSync(path.join(out, 'verification.json'), JSON.stringify({result:'PASS',motion,modelImport:!!model,errors},null,2));
-    console.log('RELEASE UI / KAI WALK / LOCAL IMPORT PASS'); app.quit();
+    console.log('RELEASE UI / KAI 2D FALLBACK WALK / LOCAL IMPORT PASS'); app.quit();
   } catch (e) { console.error(e,errors);app.exit(1); }
 });

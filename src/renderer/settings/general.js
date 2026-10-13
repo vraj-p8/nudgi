@@ -155,6 +155,9 @@ export function mountGeneral(root, app) {
 
   app.onState((st) => {
     const s = st.settings;
+    $('#g-focus-sub', root).textContent = st.runtime.focus?.available === false && s.respectFullscreen
+      ? 'Windows focus detection is unavailable. You can pause reminders manually below.'
+      : 'Wait during fullscreen apps, presentations and Windows quiet time. Manual previews still work.';
     syncName(s.userName);
     paintHint();
     syncDismiss(s.autoDismissSec);

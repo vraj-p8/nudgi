@@ -56,7 +56,7 @@ function harness(reminders, { now = MON(10), runtime = {}, settings = {}, stats 
   const h = {
     config,
     clock: now,
-    env: { locked: false, idleSec: 0, busy: false, lastRunEndedAt: 0 },
+    env: { locked: false, idleSec: 0, busy: false, focusProtected: false, focusPending: false, lastRunEndedAt: 0 },
     fired: [],
     changes: 0,
   };
@@ -310,6 +310,7 @@ describe('Scheduler - firing and blocking', () => {
     ['paused', (x) => (x.config.runtime.pausedUntil = MON(11)), (x) => x.set(MON(11))],
     ['screen locked', (x) => (x.env.locked = true), (x) => (x.env.locked = false)],
     ['user idle', (x) => (x.env.idleSec = 6 * 60), (x) => (x.env.idleSec = 3)],
+    ['fullscreen focus', (x) => (x.env.focusProtected = true), (x) => (x.env.focusProtected = false)],
     ['another run showing', (x) => (x.env.busy = true), (x) => (x.env.busy = false)],
   ]) {
     it(`holds a due reminder while ${name}, then fires it exactly once`, () => {
@@ -330,6 +331,25 @@ describe('Scheduler - firing and blocking', () => {
     h.config.settings.idleAware = false;
     h.env.idleSec = 3600;
     assert.equal(h.sched.tick(), 'water');
+  });
+
+  it('allows due reminders through fullscreen focus when the setting is off', () => {
+    h.config.settings.respectFullscreen = false;
+    h.env.focusProtected = true;
+    assert.equal(h.sched.tick(), 'water');
+  });
+
+  it('checks already queued automatic runs without treating the queue itself as busy', () => {
+    h.env.busy = true;
+    assert.equal(h.sched.queuedAutoBlockedBy(), null);
+    h.env.focusPending = true;
+    assert.equal(h.sched.queuedAutoBlockedBy(), 'focus');
+    h.env.focusPending = false;
+    h.env.locked = true;
+    assert.equal(h.sched.queuedAutoBlockedBy(), 'locked');
+    h.env.locked = false;
+    h.config.runtime.pausedUntil = MON(11);
+    assert.equal(h.sched.queuedAutoBlockedBy(), 'paused');
   });
 
   it('waits 20 s after the previous run ended', () => {
@@ -408,6 +428,32 @@ describe('Scheduler - firing and blocking', () => {
     assert.equal(h.sched.tick(), 'water');
     h.advance(TIMING.inflightTtlMs + 1);
     assert.equal(h.sched.tick(), 'water');
+  });
+
+  it('revalidates a queued visit held past active hours without recording a missed answer', () => {
+    h.sched.tick();
+    h.set(MON(23));
+    assert.equal(h.sched.takeQueued('water'), false);
+    assert.equal(h.sched.isInflight('water'), false);
+    assert.ok(h.next('water') > h.clock);
+    assert.deepEqual(h.config.stats, {});
+  });
+
+  it('drops a queued visit after its schedule is moved into the future', () => {
+    h.sched.tick();
+    h.config.runtime.next.water = MON(11);
+    assert.equal(h.sched.takeQueued('water'), false);
+    assert.equal(h.next('water'), MON(11));
+    assert.equal(h.sched.isInflight('water'), false);
+  });
+
+  it('renews the in-flight guard when a held visit can finally display', () => {
+    h.sched.tick();
+    h.advance(TIMING.inflightTtlMs + 1);
+    assert.equal(h.sched.takeQueued('water'), true);
+    assert.equal(h.sched.tick(), null);
+    h.sched.resolve('water', 'yes');
+    assert.equal(h.sched.countToday('water'), 1);
   });
 
   it('plans enabled reminders that have no next yet', () => {
