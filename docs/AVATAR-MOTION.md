@@ -11,8 +11,7 @@ The adapter was validated with a 52-bone Avaturn rig; see [import requirements](
 
 Kai's distance-driven gait now excludes the screen ground margin from airborne motion, blends leg amplitude
 when starting/stopping, and matches foot velocity through swing transitions. Held props fade at full size.
-The SVG fallback rig has knee and ankle IK (heel strike, toe-off, crouch absorption), wrist follow-through and
-the same ballistic umbrella throw as the 3D adapter.
+The SVG fallback rig has knee and ankle IK (heel strike, toe-off, crouch absorption) and wrist follow-through.
 
 ## Motion plan and research
 
@@ -80,32 +79,18 @@ Measured frame rate depends on GPU, display scaling and desktop load. The fallba
 cannot run. Imported avatar media packs remain a separate, deferred feature.
 
 
-## Entrance revision - 2026-10-05
+## Entrances
 
-The descent profile integrates smooth velocity ramps around a steady middle section, with a short final approach.
-It follows the qualitative canopy-supported descent described by [NASA Glenn's flight equations with drag](https://www1.grc.nasa.gov/beginners-guide-to-aeronautics/flight-equations-with-drag/),
-without claiming to simulate a real human suspended from an umbrella. The lateral envelope and its derivative
-vanish at both endpoints, so arrival does not snap back to centre. Closed-form springs continue to follow
-[Daniel Holden's spring reference](https://theorangeduck.com/page/spring-roll-call).
+Every visit arrives by motorcycle; the story, model contract, API and checks are in [BIKE-ENTRANCE.md](BIKE-ENTRANCE.md).
+The walk-in is the fallback for reduced motion, 2D buddies and PCs that cannot show the bike. The umbrella drop and the
+peek of earlier revisions are gone.
 
-The held canopy has additional vertical headroom. The throw expands the same renderer's horizontal frustum
-before wind-up, retaining camera distance and avatar pixel scale. `scene.attach` preserves the umbrella's world
-transform when it leaves the hand. Its released trajectory integrates gravity analytically for each frame and
-continues angular motion until it leaves the screen. Cancellation disposes the released geometry, restores the
-original canvas dimensions and settles its waiting promise.
+Held props keep their physical size; showing and hiding them is an opacity fade.
 
-After release, the reminder prop stays hidden through arm follow-through and a reach to the hip. The grip closes
-before the prop is drawn forward to the presentation pose. Its physical size remains constant; opacity fades
-replace the former overshooting scale animation. The overhead wrist pose shares pronation with the forearm,
-keeping the canopy close to upright.
-
-Walking constraints now include the swinging leg so the knee does not snap straight near touchdown. A smooth
+Walking constraints include the swinging leg so the knee does not snap straight near touchdown. A smooth
 conservative minimum blends the two leg reach limits; swing trajectories have finite endpoint derivatives and
-gait weight eases into movement. Peek uses the gait for its final approach, and each ground entrance prepares
-its pose and turn offscreen.
+gait weight eases into movement. The walk-in prepares its pose and turn offscreen.
 
-`scripts/verify-entrances.cjs` samples the rendered rig during seven real-app scenarios: all entrances, both sides,
-and every size. The final report measured zero held-canopy/wind-up clipping, toe height at least 0.015 m,
-umbrella side-to-side steps below 1.1 px/frame, and full-sized bottle reveal at approximately 1.04 m hand height.
-All scenarios completed and restored the reminder prop. Reports, per-frame data and screenshots are in
-`output/entrances/`. The existing avatar and desktop integration scripts also pass after this revision.
+`scripts/verify-entrances.cjs` samples the rendered rig on the real overlay page, in a hidden window, on both sides and
+at every size. It also checks the ways a ride can fail: reduced motion, no bike model, a lost GPU.
+Reports, per-frame data and screenshots are in `output/entrances/`.

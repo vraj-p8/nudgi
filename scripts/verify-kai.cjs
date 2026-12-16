@@ -1,4 +1,4 @@
-// Kai (2D rig) motion check: jointed gait contact, knee absorption, umbrella throw. Run: electron scripts/verify-kai.cjs
+// Kai (2D rig) motion check: jointed gait contact, knee absorption, bike fallback. Run: electron scripts/verify-kai.cjs
 const { app, BrowserWindow } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -92,31 +92,13 @@ app.whenReady().then(async () => {
     console.log('LAND', JSON.stringify(land));
     if (land.kneeMax < 8 || land.kneeMax > 65 || land.footDriftPx > 1.5) ok = false;
 
-    // 3. Drop entrance + ballistic umbrella throw.
-    const toss = await run(`
-      await av.pose('umbrella', { duration: 300 });
-      av.y = 420;
-      await av.glideTo({ y: 0 }, { ms: 1500, ease: 'canopy', sway: 12 });
-      await av.play('land', { umbrella: true });
-      const world = av.el.parentNode.querySelector('.nb-fx-world');
-      const p = av.play('throwUmbrella', { dir: 1 });
-      let seen = 0, path = [];
-      const watch = setInterval(() => {
-        const g = world && world.querySelector('svg > g');
-        if (g) { seen++; const r = g.getBoundingClientRect(); path.push([Math.round(r.x), Math.round(r.y)]); }
-      }, 60);
-      await p;
-      await new Promise((r) => setTimeout(r, 2200));
-      clearInterval(watch);
-      const prop = av.el.querySelector('[data-slot="prop"]');
-      return { flyingSamples: seen, path: path.filter((_, i) => i % 4 === 0), removed: !(world && world.querySelector('svg')),
-        propOpacity: prop ? getComputedStyle(prop).opacity : null, propMarkup: prop ? prop.innerHTML.length : 0 };
-    `);
-    console.log('TOSS', JSON.stringify(toss));
-    if (toss.flyingSamples < 3 || !toss.removed || !(toss.propMarkup > 0)) ok = false;
+    // 3. The bike is 3D only: the flat rig must decline it at once so the director can walk in instead.
+    const ride = await run(`return { mount: await av.mountBike({ dir: 1 }), ride: await av.rideTo(100), bike: av.bike, reach: av.bikeReach, x: av.x };`);
+    console.log('BIKE', JSON.stringify(ride));
+    if (ride.mount !== false || ride.ride !== false || ride.bike !== null || ride.reach !== null) ok = false;
     await run(`av.pose('idle', { duration: 200 }); await av.pose('present', { duration: 400 });`);
     await new Promise((r) => setTimeout(r, 500));
-    await shot('present-after-throw');
+    await shot('present');
   } catch (err) {
     ok = false;
     errors.push(String(err && err.stack || err));

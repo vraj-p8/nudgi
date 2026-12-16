@@ -154,34 +154,6 @@ async function sceneLater(av, b) {
   await av.walkTo(b.homeX);
 }
 
-async function sceneDrop(av, b) {
-  av.stop();
-  av.fx('clear');
-  av.setMood('happy');
-  av.x = b.homeX;
-  av.y = stageHeight();
-  av.pose('umbrella', { duration: 10 });
-  await av.glideTo({ y: 0 }, { ms: 2200, ease: 'out', sway: 9 });
-  av.pose('idle', { duration: 300 });
-  av.fx('dust');
-  await av.play('land');
-  av.setMood('neutral');
-}
-
-async function scenePeek(av, b) {
-  const W = stage.clientWidth;
-  av.stop();
-  av.fx('clear');
-  av.setMood('neutral');
-  av.x = W - av.width * 0.45;
-  av.setFacing(-1);
-  await av.pose('peek', { duration: 300 });
-  await av.play('lookAround');
-  av.pose('idle');
-  await av.play('jump');
-  await av.walkTo(b.homeX);
-}
-
 async function sceneWalk(av, b) {
   const W = stage.clientWidth;
   const d = Math.min(W * 0.32, 360);
@@ -193,8 +165,7 @@ async function sceneWalk(av, b) {
 function setupControls() {
   buttons('#scenes', [
     { id: 'yes', name: 'YES · drink & cheer' }, { id: 'later', name: 'Later · storm & sad walk' },
-    { id: 'drop', name: 'Drop entrance' }, { id: 'peek', name: 'Peek entrance' },
-  ], (it) => run(`scene ${it.id}`, { yes: sceneYes, later: sceneLater, drop: sceneDrop, peek: scenePeek }[it.id]));
+  ], (it) => run(`scene ${it.id}`, { yes: sceneYes, later: sceneLater }[it.id]));
   $('#scenes').firstChild.classList.add('primary');
 
   buttons('#poses', POSE_NAMES.map((id) => ({ id, name: title(id) })), (it) => run(`pose ${it.id}`, (av) => av.pose(it.id)));

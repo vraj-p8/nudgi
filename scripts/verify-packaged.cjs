@@ -20,7 +20,7 @@ let socket;
     const archive = path.join(path.dirname(executable), 'resources/app.asar');
     const members = asar.listPackage(archive).map(p => p.replace(/\\/g, '/').replace(/^\//, ''));
     const models = members.filter(p => /\.glb$/i.test(p));
-    assert.deepEqual(models, ['src/renderer/shared/avatars/models/kai.glb'], 'Only original bundled Kai may ship');
+    assert.deepEqual([...models].sort(), ['bike', 'helmet', 'kai'].map(n => `src/renderer/shared/avatars/models/${n}.glb`), 'Only original bundled models may ship');
     const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
     const sourceFiles = [];
     function inspectDir(dir) {
@@ -29,7 +29,7 @@ let socket;
         if (entry.isDirectory()) inspectDir(file);
         else {
           const relative = path.relative(root, file).replace(/\\/g, '/');
-          if (relative.includes('/avatars/models/') && !relative.endsWith('/kai.glb')) continue;
+          if (relative.includes('/avatars/models/') && !/\/(kai|bike)\.glb$/.test(relative)) continue;
           assert.equal(hash(asar.extractFile(archive, path.normalize(relative))), hash(fs.readFileSync(file)), `Packaged source differs: ${relative}`);
           sourceFiles.push(relative);
         }
@@ -37,8 +37,9 @@ let socket;
     }
     inspectDir(path.join(root, 'src'));
     const portFile = path.join(profile,'DevToolsActivePort');
-    for(let i=0;i<100&&!fs.existsSync(portFile);i++) await pause(100);
-    const port = Number(fs.readFileSync(portFile,'utf8').split('\n')[0]);
+    let port = 0; // the file shows up before Chromium has finished writing it
+    for(let i=0;i<100&&!port;i++) { await pause(100); try { port = Number(fs.readFileSync(portFile,'utf8').split('\n')[0]); } catch {} }
+    assert.ok(port, 'no debugger port');
     let target;
     for(let i=0;i<100;i++) {
       const tabs = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();

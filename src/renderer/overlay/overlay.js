@@ -1,11 +1,11 @@
 // Nudgi overlay - the director. Receives one run at a time from main (nudge.onRun) and choreographs it:
-// entrance → present + bubble (configured texts only) → answer → reaction → exit toward the nearest edge.
+// ride in → present + bubble (configured texts only) → answer → reaction → ride out through the opposite edge.
 // Every run sends exactly one nudge.respond(runId, outcome) and then nudge.runDone(runId).
 // The window is click-through; pointer moves are forwarded by main and hit-tested here (nudge.setInteractive).
 import '../shared/mock-api.js';
 import { createAvatar } from '../shared/avatar-engine.js';
 import { createBubble } from '../shared/bubble.js';
-import { sfx, speak, stopSpeaking } from '../shared/sound.js';
+import { engine, sfx, speak, stopSpeaking } from '../shared/sound.js';
 import { fill } from '../shared/text.js';
 
 const nudge = window.nudge;
@@ -13,6 +13,7 @@ const stage = document.getElementById('stage');
 
 const SIZE_PX = { s: 250, m: 360, l: 440 };
 const GROUND = 10; // breathing room above the work-area bottom (taskbar)
+const BESIDE = 0.39; // how far ahead of the parked buddy the saddle is, as a share of its height (0.72 m)
 const MOOD_SPEED = { neutral: 1, happy: 1.16, sad: 0.6 }; // engine walk speeds, × height/2 px per second
 const ABORT = Symbol('abort');
 
@@ -25,7 +26,6 @@ const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 export function inspectOverlay() {
   return {
     phase: current?.phase,
-    requestedEntrance: current?.requestedEntrance,
     entrance: current?.entrance,
     motion: current?.motion,
     avatarId: av?.avatarId,
@@ -34,6 +34,7 @@ export function inspectOverlay() {
     busy: av?.busy,
     x: av?.x,
     ready: av?.ready,
+    bike: av?.bike,
     rig: av?.inspect?.(),
   };
 }
@@ -57,7 +58,6 @@ function makeController(run) {
   const ctl = {
     run,
     phase: 'enter',
-    requestedEntrance: null,
     entrance: null,
     motion: 'preparing',
     outcome: null,
@@ -131,6 +131,7 @@ function prepare(run) {
     av = createAvatar(stage, { avatarId: id, customUrl: avatar.customUrl, color: avatar.color, height });
     av.on('step', () => sfx.play('step', { pan: pan() }));
     av.on('flash', () => sfx.play('thunder', { pan: pan() }));
+    av.on('bike', bikeSound);
   } else {
     av.setAvatar(id, avatar.customUrl);
     av.setHeight(height);
@@ -156,6 +157,24 @@ function prepare(run) {
 }
 
 const pan = () => (av ? clamp(((av.x + av.width / 2) / Math.max(1, stage.clientWidth)) * 2 - 1, -1, 1) * 0.6 : 0);
+
+// The bike reports what it is doing; the engine note and the mechanical noises follow it.
+const BIKE_SFX = { brake: 'brake', chirp: 'chirp', launch: 'launch', stand: 'kickstand', helmet: 'clunk', visor: 'visor' };
+function bikeSound({ type, rpm, crank }) {
+  if (!current || current.offstage) return;
+  if (type === 'cut') return engine.off();
+  if (type === 'start' || rpm !== undefined) engine.update({ rpm, pan: pan(), crank });
+  if (BIKE_SFX[type]) sfx.play(BIKE_SFX[type], { pan: pan(), power: current.wheelie ? 1.5 : 1 });
+}
+
+// A ride step that can never hold the visit up: false when the bike is unavailable, fails or stalls.
+async function rideStep(ctl, step, ms) {
+  let timer;
+  const late = new Promise((resolve) => (timer = setTimeout(resolve, ms, false)));
+  const ok = await guard(ctl, Promise.race([Promise.resolve().then(step).catch(() => false), late]));
+  clearTimeout(timer);
+  return ok === true;
+}
 
 function walkSpeed(dist, secs, mood = 'neutral') {
   const base = av.height * 0.5 * MOOD_SPEED[mood];
@@ -185,6 +204,7 @@ function pulseArrival(ctl) {
   if (reduced()) return;
   av.el.classList.remove('nb-arrival');
   void av.el.offsetWidth;
+  av.el.style.setProperty('--nb-arrival-x', `${Math.round(av.anchor('ground').x - av.x)}px`);
   av.el.classList.add('nb-arrival');
   ctl.later(() => av?.el?.classList.remove('nb-arrival'), 560);
 }
@@ -256,10 +276,11 @@ function finish(ctl) {
   for (const id of ctl.timers) clearTimeout(id);
   ctl.timers.clear();
   stopSpeaking();
+  engine.off();
   respondOnce(ctl, 'dismiss'); // only if nothing was answered (error / superseded run)
   setInteractive(false);
   if (av) {
-    av.stop();
+    av.stop(); // the bike and gear go too
     av.fx('clear');
     av.lookAt(null);
     av.el.classList.remove('nb-arrival');
@@ -276,67 +297,34 @@ function finish(ctl) {
 }
 
 // ------------------------------------------------------------------------------------------------ entrances
+// Every visit rides in. Without a bike (reduced motion, 2D buddy, missing model, lost GPU) it is a calm walk.
 async function enter(ctl, s) {
   const W = stage.clientWidth;
-  const H = stage.clientHeight;
-  const w = av.width;
   const left = s.side === 'left';
-  const stand = standX(s.side);
   const dir = left ? 1 : -1; // travel direction while entering
-  const offX = left ? -w * 1.35 : W + w * 0.35;
 
-  const requested = s.entrance;
-  let kind = requested;
-  ctl.requestedEntrance = requested;
-  if (reduced() && kind === 'drop') kind = 'walk';
-  if (kind !== 'walk' && kind !== 'drop' && kind !== 'peek') {
-    const p = Math.random();
-    kind = p < 0.5 ? 'walk' : p < 0.75 ? 'drop' : 'peek';
+  if (!reduced()) {
+    ctl.entrance = 'ride';
+    if (await rideIn(ctl, standX(s.side), dir)) return;
+    engine.off();
+    av.stop();
   }
-  ctl.entrance = kind;
-  ctl.motion = `enter-${kind}`;
 
-  if (kind === 'drop') {
-    av.x = stand;
-    av.y = H + av.height * 0.4;
-    // Establish the overhead grip while offscreen so loading and pose settling stay invisible.
-    await guard(ctl, av.pose('umbrella', { duration: reduced() ? 120 : 500 }));
-    av.el.style.visibility = '';
-    sfx.play('whoosh', { pan: pan() });
-    const descentMs = clamp((H + av.height * 0.4 - GROUND) / (av.height * 1.35) * 1000, 1800, 2300);
-    ctl.motion = 'canopy-descent';
-    await guard(ctl, av.glideTo({ y: GROUND }, { ms: descentMs * (reduced() ? 0.6 : 1), ease: 'canopy', sway: reduced() ? 0 : 14 }));
-    sfx.play('step', { pan: pan() });
-    ctl.motion = 'landing';
-    await guard(ctl, av.play('land', { umbrella: true }));
-    ctl.motion = 'umbrella-throw';
-    await guard(ctl, av.play('throwUmbrella', { dir: left ? -1 : 1 }));
-    // Kai's base pose still holds the canopy grip; settle it now that the umbrella is gone.
-    if (!av.is3D) av.pose('idle', { duration: 420 });
+  ctl.entrance = 'walk';
+  const w = av.width; // measured now: a lost GPU has just swapped the buddy for its 2D self
+  const stand = standX(s.side);
+  if (ctl.rideDir && av.x > -w && av.x < W) { // the ride broke down on screen: go on from there
+    ctl.motion = 'walk-in';
+    av.pose('idle', { duration: 180 });
+    await guard(ctl, av.walkTo(stand, { speed: walkSpeed(Math.abs(stand - av.x), 1.7) }));
     return;
   }
-
   av.y = GROUND;
-  const peekX = left ? -w * 0.55 : W - w * 0.45;
-  av.x = kind === 'peek' && reduced() ? peekX : offX;
+  av.x = left ? -w * 1.35 : W + w * 0.35;
   av.setFacing(dir);
   // Set the first readable pose offscreen, then let the buddy lean into view before walking over.
-  await guard(ctl, av.pose(kind === 'peek' || !reduced() ? 'peek' : 'idle', { duration: 1 }));
+  await guard(ctl, av.pose(reduced() ? 'idle' : 'peek', { duration: 1 }));
   av.el.style.visibility = '';
-  if (kind === 'peek') {
-    if (!reduced()) {
-      ctl.motion = 'peek-reveal';
-      await guard(ctl, av.glideTo({ x: peekX }, { ms: 480, ease: 'out' }));
-      ctl.motion = 'peek-glance';
-      await guard(ctl, sleep(120));
-    }
-    await guard(ctl, av.pose('idle', { duration: reduced() ? 1 : 180 }));
-    ctl.motion = 'walk-in';
-    await guard(ctl, av.walkTo(stand, { speed: walkSpeed(Math.abs(stand - peekX), reduced() ? 1.2 : 1.55) }));
-    av.setFacing(0);
-    return;
-  }
-
   if (!reduced()) {
     const reveal = left ? -w + av.width * 0.18 : W - av.width * 0.18;
     ctl.motion = 'edge-reveal';
@@ -345,6 +333,44 @@ async function enter(ctl, s) {
   }
   ctl.motion = 'walk-in';
   await guard(ctl, av.walkTo(stand, { speed: walkSpeed(Math.abs(stand - av.x), reduced() ? 1.2 : 1.7) }));
+}
+
+// Bursts in from the edge the walk-in uses, brakes hard and parks so that the buddy, who gets off next to the rear wheel,
+// ends up where a walk-in would stand. While parked av.x is the bike's spot; anchors know where the buddy is.
+async function rideIn(ctl, stand, dir) {
+  ctl.motion = 'ride-in';
+  ctl.rideDir = dir;
+  ctl.offstage = true; // the director voices the engine until the bike is on
+  const W = stage.clientWidth;
+  av.y = GROUND;
+  av.x = dir > 0 ? -av.width * 2 : W + av.width; // loading and mounting stay out of sight
+  if (!(await rideStep(ctl, () => av.mountBike({ dir, name: ctl.run.avatar?.rider }), 20000))) return false;
+  const edge = av.bikeReach.nose + 24;
+  av.x = (dir > 0 ? -edge : W + edge) - av.width / 2;
+  av.el.style.visibility = '';
+  const to = stand + dir * av.height * BESIDE;
+  const ms = clamp(1400 + Math.abs(to - av.x) * 0.7, 1800, 2400);
+  engine.update({ rpm: 0.5, pan: pan(), fade: 0.5 }); // heard before it is seen
+  await guard(ctl, sleep(500));
+  ctl.offstage = false;
+  if (!(await rideStep(ctl, () => av.rideTo(to, { from: 'cruise', to: 'stop', ms }), ms + 4000))) return false;
+  ctl.motion = 'park';
+  return rideStep(ctl, () => av.play('park'), 14000);
+}
+
+// Back on the bike, straight on across the desktop and out through the opposite edge. The smoke gets to thin out.
+async function rideOff(ctl, mood, wheelie) {
+  ctl.motion = 'remount';
+  if (!(await rideStep(ctl, () => av.play('remount'), 14000))) return false;
+  ctl.motion = 'ride-off';
+  const edge = av.bikeReach.tail + 24;
+  const to = (ctl.rideDir > 0 ? stage.clientWidth + edge : -edge) - av.width / 2;
+  ctl.wheelie = wheelie; // bikeSound launches harder
+  const ms = mood === 'sad' ? 3400 : wheelie ? 3600 : clamp(1600 + Math.abs(to - av.x) * 0.8, 2400, 3000);
+  ctl.later(() => engine.away(ms * 0.35 + 800), ms * 0.65);
+  if (!(await rideStep(ctl, () => av.rideTo(to, { from: 'stop', to: 'cruise', ms, wheelie }), ms + 4000))) return false;
+  for (const end = performance.now() + 1200; av.smoking && performance.now() < end; ) await guard(ctl, sleep(60));
+  return true;
 }
 
 // ------------------------------------------------------------------------------------------------ waiting
@@ -409,7 +435,7 @@ async function reactYes(ctl, r, vars, say, welcome) {
   await guard(ctl, replied);
   await readFor(ctl, text, since);
   await hideBubble(ctl);
-  await exit(ctl, 'happy');
+  await exit(ctl, 'happy', reached); // a finished goal earns a wheelie
 }
 
 async function reactLater(ctl, say, vars) {
@@ -463,8 +489,15 @@ async function reactDismiss(ctl) {
   await exit(ctl, 'neutral');
 }
 
-async function exit(ctl, mood) {
+async function exit(ctl, mood, wheelie = false) {
   setPhase(ctl, 'exit');
+  if (av.bike === 'parked') {
+    if (await rideOff(ctl, mood, wheelie)) return;
+    engine.off();
+    const at = av.anchor('ground').x - av.width / 2; // where the buddy actually is: beside the bike, not on it
+    av.stop();
+    av.x = at;
+  }
   const W = stage.clientWidth;
   const w = av.width;
   const toLeft = av.x + w / 2 < W / 2;

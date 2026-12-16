@@ -13,7 +13,7 @@ if (avatarId === 'me3d') {
   fs.mkdirSync(path.join(dataDir, 'avatars'), { recursive: true });
   fs.copyFileSync(process.env.NUDGE_TEST_MODEL, path.join(dataDir, 'avatars/avatar.glb'));
 }
-const config = sanitizeConfig({ settings: { avatarId, userName: 'friend', launchAtLogin: false, hotkey: '', entrance: 'walk', sound: false, autoDismissSec: 15 }, runtime: { onboarded: true } });
+const config = sanitizeConfig({ settings: { avatarId, userName: 'friend', launchAtLogin: false, hotkey: '', sound: false, autoDismissSec: 15 }, runtime: { onboarded: true } });
 fs.writeFileSync(path.join(dataDir, 'config.json'), JSON.stringify(config));
 process.env.NUDGE_USER_DATA = dataDir;
 process.env.NUDGE_DEBUG = '1';
@@ -27,6 +27,7 @@ app.on('browser-window-created', (_e, win) => {
     if (event.level === 'error') errors.push(event.message);
   });
 });
+app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion'); // a locked screen stops drawing otherwise
 require('../src/main/main');
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 const run = (win, code) => win.webContents.executeJavaScript(`(async () => { ${code} })()`);
@@ -53,7 +54,7 @@ app.whenReady().then(async () => {
     };
     const asking = () => until(() => run(overlay, 'return document.querySelector(".nbb-bubble")?.dataset.state === "asking" && !!document.querySelector(".nb-avatar")'), '3D asking');
     const done = async (count) => {
-      try { await until(() => events.filter((e) => e.channel === 'done').length >= count, 'exit complete', 45000); }
+      try { await until(() => events.filter((e) => e.channel === 'done').length >= count, 'exit complete', 60000); }
       catch (error) { console.error('OVERLAY', await run(overlay, 'return (await import("./overlay.js")).inspectOverlay()')); throw error; }
     };
     await asking();
@@ -68,18 +69,19 @@ app.whenReady().then(async () => {
     }
     const layout = await run(overlay, 'const r = document.querySelector(".nbb-card").getBoundingClientRect(); return {left:r.left, top:r.top, right:r.right, bottom:r.bottom, width:innerWidth, height:innerHeight, text:document.querySelector(".nbb-bubble").textContent}');
     assert.ok(layout.left >= 0 && layout.top >= 0 && layout.right <= layout.width && layout.bottom <= layout.height, 'bubble clips outside work area');
-    await shot('walk-ask');
+    await shot('ask');
     await run(overlay, 'document.querySelector("[data-outcome=yes]").click()');
     await pause(1800); await shot('yes-drink'); await done(1);
-    console.log('DESKTOP walk / YES / exit PASS');
-    await run(settings, 'await nudge.updateSettings({ entrance: "drop" }); const s = await nudge.getState(); return await nudge.testReminder(s.reminders[0])');
-    await asking(); await shot('drop-ask');
+    console.log('DESKTOP YES / exit PASS');
+    await run(settings, 'const s = await nudge.getState(); return await nudge.testReminder(s.reminders[0])');
+    await asking(); await shot('second-ask');
     await run(overlay, 'document.querySelector("[data-outcome=later]").click()');
     await pause(1000); await shot('later-sad'); await done(2);
-    console.log('DESKTOP drop / LATER / exit PASS');
-    await run(settings, 'await nudge.updateSettings({ entrance: "peek" }); const s = await nudge.getState(); return await nudge.testReminder(s.reminders[0])');
-    await asking(); await shot('peek-ask'); await done(3);
-    console.log('DESKTOP peek / TIMEOUT / exit PASS');
+    console.log('DESKTOP LATER / exit PASS');
+    await run(settings, 'const s = await nudge.getState(); return await nudge.testReminder(s.reminders[0])');
+    await asking(); assert.equal((await run(overlay, 'return (await import("./overlay.js")).inspectOverlay()')).entrance, 'ride');
+    await shot('third-ask'); await done(3);
+    console.log('DESKTOP TIMEOUT / exit PASS');
     await run(settings, 'document.querySelector("[data-section=buddy]").click()');
     await until(() => run(settings, 'return !!document.querySelector(".buddy-card[data-id=nova] svg")'), 'buddy card visible');
     await pause(600);
@@ -89,5 +91,5 @@ app.whenReady().then(async () => {
     fs.writeFileSync(path.join(out, 'verification.json'), JSON.stringify({ frameRate, layout, events, errors, result: 'PASS' }, null, 2));
     console.log('DESKTOP VERIFICATION PASS');
     app.quit();
-  } catch (error) { console.error(error, errors); app.exit(1); }
+  } catch (error) { console.error(error, errors, events); app.exit(1); }
 });

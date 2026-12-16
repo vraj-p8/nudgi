@@ -20,11 +20,12 @@ if (avatarId === 'me3d') {
 }
 const HOTKEY = 'CommandOrControl+Alt+F10';
 fs.writeFileSync(path.join(dataDir, 'config.json'), JSON.stringify(sanitizeConfig({
-  settings: { avatarId, userName: 'Click', launchAtLogin: false, hotkey: HOTKEY, entrance: 'walk', sound: false, voice: false,
+  settings: { avatarId, userName: 'Click', launchAtLogin: false, hotkey: HOTKEY, sound: false, voice: false,
     size: 'l', side: 'right', autoDismissSec: 30 },
   runtime: { onboarded: true },
 })));
 process.env.NUDGE_USER_DATA = dataDir;
+app.commandLine.appendSwitch('force-prefers-reduced-motion'); // the calm walk keeps these runs short; verify-entrances covers the ride
 
 let hotkeyFn = null;
 const origReg = globalShortcut.register.bind(globalShortcut);

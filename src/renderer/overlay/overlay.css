@@ -27,7 +27,7 @@ body {
   content: '';
   position: absolute;
   z-index: 1;
-  left: 50%;
+  left: var(--nb-arrival-x, 50%);
   bottom: 1%;
   width: 52%;
   height: 7%;

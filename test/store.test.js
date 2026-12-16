@@ -143,6 +143,13 @@ describe('sanitizeConfig', () => {
     assert.equal(c.reminders[0].avatarId, 'me3d');
     assert.equal(sanitizeConfig({ settings: { avatarId: 'nova' } }).settings.avatarId, 'nova');
   });
+
+  it('loads configs from versions that had an entrance setting and drops it', () => {
+    for (const entrance of ['walk', 'drop', 'ride', 'peek', 'random', 'teleport', 7, null]) {
+      const c = sanitizeConfig({ settings: { entrance, side: 'left', userName: 'Sam' } });
+      assert.deepEqual(c.settings, { ...D.DEFAULT_SETTINGS, side: 'left', userName: 'Sam' });
+    }
+  });
   it('fills a missing config with defaults', () => {
     const c = sanitizeConfig({});
     assert.deepEqual(c.settings, { ...D.DEFAULT_SETTINGS });

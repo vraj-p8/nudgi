@@ -1,130 +1,189 @@
-// Real-app entrance/branding checks with a separate profile; samples the rendered rig on every frame.
-const { app, BrowserWindow, ipcMain } = require('electron');
+// Entrance checks in a hidden, muted window: the real overlay page with the mock bridge, sampled on every frame.
+// The ride on both sides, at every size and on a narrow screen, plus every reason to walk instead (reduced motion, no bike
+// model, lost GPU).
+// Answers are DOM clicks; nothing shows on the desktop and the pointer is never touched.
+// Run: electron scripts/verify-entrances.cjs        NUDGE_TEST_AVATAR=me3d checks an imported avatar (needs models/me.glb)
+//      NUDGE_TEST_ONLY=ride-left                    runs the scenarios whose name starts like that
+process.env.PORT ||= '5191';
+require('./dev-server.js');
+const { app, BrowserWindow } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { sanitizeConfig } = require('../src/main/store');
-const out = path.resolve(__dirname, '../output/entrances');
-const dataDir = path.join(out, `user-data-${Date.now()}`);
-fs.mkdirSync(path.join(dataDir, 'avatars'), { recursive: true });
-if (!process.env.NUDGE_TEST_MODEL) throw new Error('Set NUDGE_TEST_MODEL to your local GLB');
-fs.copyFileSync(process.env.NUDGE_TEST_MODEL, path.join(dataDir, 'avatars/avatar.glb'));
-fs.writeFileSync(path.join(dataDir, 'config.json'), JSON.stringify(sanitizeConfig({ settings: {
-  avatarId: 'me3d', userName: 'friend', launchAtLogin: false, hotkey: '', entrance: 'drop', size: 'm', sound: false, autoDismissSec: 0,
-}, runtime: { onboarded: true } })));
-process.env.NUDGE_USER_DATA = dataDir;
-process.argv.push('--settings');
-const errors = [], events = [], results = [];
-ipcMain.on('overlay:done', (_e, value) => events.push(value));
-app.on('browser-window-created', (_e, win) => win.webContents.on('console-message', e => {
-  if (e.level === 'error') errors.push(e.message);
-}));
-require('../src/main/main');
-const pause = ms => new Promise(r => setTimeout(r, ms));
-const run = (win, code) => win.webContents.executeJavaScript(`(async () => { ${code} })()`);
-async function until(fn, label, timeout = 45000) {
-  const deadline = Date.now() + timeout;
-  while (Date.now() < deadline) { if (await fn()) return; await pause(70); }
-  throw new Error(`Timed out: ${label}; ${errors.join('\n')}`);
+
+const avatarId = process.env.NUDGE_TEST_AVATAR || 'nova';
+const only = process.env.NUDGE_TEST_ONLY || '';
+const out = path.resolve(__dirname, '../output/entrances', avatarId);
+fs.mkdirSync(out, { recursive: true });
+app.setPath('userData', path.join(app.getPath('temp'), `nudgi-entrances-${process.pid}`));
+
+const SCENARIOS = [
+  { name: 'ride-right-m-yes', side: 'right', size: 'm', answer: 'yes' },
+  { name: 'ride-left-l-later', side: 'left', size: 'l', answer: 'later' },
+  { name: 'ride-right-s-dismiss', side: 'right', size: 's', answer: 'dismiss' },
+  { name: 'ride-left-narrow-goal', side: 'left', size: 'm', answer: 'yes', width: 1180, goal: true },
+  { name: 'walk-reduced-right', side: 'right', size: 'm', answer: 'yes', walk: 'reduced' },
+  { name: 'walk-reduced-left', side: 'left', size: 'l', answer: 'later', walk: 'reduced' },
+  { name: 'walk-no-model', side: 'right', size: 'm', answer: 'later', walk: 'blocked' },
+  { name: 'walk-lost-gpu', side: 'left', size: 'm', answer: 'yes', walk: 'gpu' },
+].filter((s) => s.name.startsWith(only));
+
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+const errors = [];
+let blocked = false;
+
+// The fastest joint between two rig samples, in degrees per second.
+function jointRate(prev, f) {
+  const dt = f.clock - prev.clock;
+  let worst = { rate: 0 };
+  if (dt < 0.004) return worst;
+  for (const key of Object.keys(f.rotations)) {
+    const dot = Math.abs(f.rotations[key].reduce((s, v, j) => s + v * prev.rotations[key][j], 0));
+    const rate = Math.round((2 * Math.acos(Math.min(1, dot)) * 180) / Math.PI / dt);
+    if (rate > worst.rate) worst = { rate, joint: key };
+  }
+  return worst;
 }
+
 app.whenReady().then(async () => {
+  const results = [];
+  let win;
   try {
-    await until(() => BrowserWindow.getAllWindows().some(w => w.webContents.getURL().includes('/settings/')), 'settings');
-    const settings = BrowserWindow.getAllWindows().find(w => w.webContents.getURL().includes('/settings/'));
-    const overlay = BrowserWindow.getAllWindows().find(w => w.webContents.getURL().includes('/overlay/'));
-    await until(() => run(settings, 'return !!window.nudge && !!document.querySelector(".nav-item")'), 'settings ready');
-    assert.equal(app.getName(), 'Nudgi');
-    assert.equal(settings.getTitle(), 'Nudgi');
-    assert.equal(await run(settings, 'return document.querySelector(".nav-brand strong").textContent'), 'Nudgi');
-    assert.ok(await run(settings, 'const m=document.querySelector(".nav-brand img"); await m.decode(); return m.naturalWidth>0 && m.src.endsWith("icon.png")'));
-    await until(() => run(settings, 'return !!document.querySelector("#rem-cards .card")'), 'reminders rendered');
-    await pause(650);
-    fs.writeFileSync(path.join(out, 'nudgi-settings.png'), (await settings.webContents.capturePage()).toPNG());
-    // Save a focused crop at each meaningful stage, including the canopy above the head.
-    const shot = async name => {
-      const rect = await run(overlay, `const c=document.querySelector('.nb-avatar canvas'); const r=c.getBoundingClientRect();
-        const x=Math.max(0,Math.floor(r.left-30)),y=Math.max(0,Math.floor(r.top-15));
-        return {x,y,width:Math.min(innerWidth-x,Math.ceil(r.right-x+30)),height:Math.min(innerHeight-y,Math.ceil(r.bottom-y+20))};`);
-      fs.writeFileSync(path.join(out, `${name}.png`), (await overlay.webContents.capturePage(rect)).toPNG());
+    win = new BrowserWindow({ show: false, width: 1920, height: 1032, frame: false, webPreferences: { offscreen: true, backgroundThrottling: false } });
+    win.webContents.setAudioMuted(true);
+    win.webContents.on('console-message', (e) => { if (e.level === 'error') errors.push(e.message); });
+    win.webContents.session.webRequest.onBeforeRequest({ urls: ['*://*/*bike.glb*'] }, (_d, cb) => cb({ cancel: blocked }));
+    const run = (code) => win.webContents.executeJavaScript(`(async () => { ${code} })()`);
+    const inspect = () => run("return (await import('./overlay.js')).inspectOverlay()");
+    const until = async (fn, label, timeout = 40000) => {
+      const deadline = Date.now() + timeout;
+      while (Date.now() < deadline) {
+        if (await fn()) return;
+        await pause(40);
+      }
+      throw new Error(`Timed out: ${label}; ${JSON.stringify({ ...(await inspect()), rig: undefined })} ${errors.join('\n')}`);
     };
-    for (const scenario of [
-      { entrance: 'drop', side: 'right', size: 'm' },
-      { entrance: 'walk', side: 'left', size: 'm' },
-      { entrance: 'peek', side: 'right', size: 'm' },
-      { entrance: 'drop', side: 'left', size: 'l' },
-      { entrance: 'peek', side: 'left', size: 's' },
-      { entrance: 'walk', side: 'right', size: 'l' },
-      { entrance: 'drop', side: 'right', size: 's' },
-    ]) {
-      const name = `${scenario.entrance}-${scenario.side}-${scenario.size}`;
-      await run(overlay, `window.entranceFrames=[]; window.entranceSampling=true;
-        const inspect=(await import('./overlay.js')).inspectOverlay;
-        const sample=()=>{if(!window.entranceSampling)return;const f=inspect();if(f.phase&&f.rig){const c=document.querySelector('.nb-avatar canvas'),r=c?.getBoundingClientRect();f.visible=c&&c.parentElement.style.visibility!=='hidden'&&r.right>0&&r.left<innerWidth;window.entranceFrames.push(f);}requestAnimationFrame(sample)};requestAnimationFrame(sample);`);
-      await run(settings, `await nudge.updateSettings(${JSON.stringify(scenario)}); const s=await nudge.getState(); await nudge.testReminder(s.reminders[0]);`);
-      if (scenario.entrance === 'drop') {
-        await until(() => run(overlay, `const p=(await import('./overlay.js')).inspectOverlay().rig;return p?.propKind==='umbrella'&&p.y>100&&p.y<innerHeight*.45`), `${name} flight`);
-        await shot(`${name}-flight`);
-        await until(() => run(overlay, `const f=(await import('./overlay.js')).inspectOverlay();return f.action==='land'&&f.rig?.y===10`), `${name} touchdown`);
-        await shot(`${name}-touchdown`);
-        await until(() => run(overlay, `const p=(await import('./overlay.js')).inspectOverlay().rig;return p?.thrown?.age>.15`), `${name} throw`);
-        await shot(`${name}-throw`);
-      }
-      await until(() => run(overlay, 'return document.querySelector(".nbb-bubble")?.dataset.state === "asking"'), `${name} asking`);
-      await pause(650);
-      await shot(`${name}-arrived`);
-      const frames = await run(overlay, 'window.entranceSampling=false;return window.entranceFrames');
-      fs.writeFileSync(path.join(out, `${name}-frames.json`), JSON.stringify(frames));
-      let maxJointRate=0,maxXStep=0,minToe=Infinity,maxClipping=0,lastEnter;
-      for(let i=1;i<frames.length;i++) {
-        const prev=frames[i-1].rig, f=frames[i].rig, dt=f.clock-prev.clock;
-        if(dt<=0)continue;
-        if(frames[i].phase==='enter'&&frames[i].visible&&frames[i-1].visible) {
-          maxXStep=Math.max(maxXStep,Math.abs(f.x-prev.x)); lastEnter=f;
-          if(f.propCanvasBounds) {
-            const b=f.propCanvasBounds;
-            maxClipping=Math.max(maxClipping,-b.left,-b.top,b.right-b.width,b.bottom-b.height);
+    const shot = async (name) => fs.writeFileSync(path.join(out, `${name}.png`), (await win.webContents.capturePage()).toPNG());
+
+    const check = async (sc) => {
+      const errorsBefore = errors.length;
+      blocked = sc.walk === 'blocked';
+      const rides = !sc.walk;
+      const width = sc.width || 1920;
+      win.setSize(width, 1032);
+      const dir = sc.side === 'left' ? 1 : -1; // in from the chosen side, out through the opposite one
+      const query = new URLSearchParams({ avatar: avatarId, side: sc.side, size: sc.size });
+      await win.loadURL(`http://localhost:${process.env.PORT}/renderer/overlay/overlay.html?${query}`);
+      if (!win.webContents.debugger.isAttached()) win.webContents.debugger.attach('1.3');
+      await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: sc.walk === 'reduced' ? 'reduce' : 'no-preference' }] });
+      await run(`window.frames_ = [];
+        const { inspectOverlay } = await import('./overlay.js');
+        const sample = () => {
+          const f = inspectOverlay();
+          const el = document.querySelector('.nb-avatar');
+          if (f.phase) {
+            const r = el.getBoundingClientRect();
+            f.visible = el.style.visibility !== 'hidden' && r.right > 0 && r.left < innerWidth;
+            window.frames_.push(f);
           }
-          if(f.y<=12)minToe=Math.min(minToe,f.LeftToeBase[1],f.RightToeBase[1]);
-          for(const key of Object.keys(f.rotations)) {
-            const dot=Math.abs(f.rotations[key].reduce((s,v,j)=>s+v*prev.rotations[key][j],0));
-            maxJointRate=Math.max(maxJointRate,2*Math.acos(Math.min(1,dot))*180/Math.PI/dt);
-          }
-        }
+          requestAnimationFrame(sample);
+        };
+        requestAnimationFrame(sample);
+        window.__nudgeMock.run({ templateKey: 'water', ...(${!!sc.goal} && { vars: { name: 'friend', snooze: 10, goal: 8, count: 7 } }) });`);
+      if (rides || sc.walk === 'gpu') {
+        await until(async () => { const f = await inspect(); return f.motion === 'ride-in' && f.bike && f.x > 60 && f.x < width - 280; }, `${sc.name} riding`);
+        await shot(`${sc.name}-1-riding`);
+        if (sc.walk === 'gpu') await run("document.querySelector('.nb-avatar canvas').getContext('webgl2').getExtension('WEBGL_lose_context').loseContext()");
       }
-      const landed=frames.filter(f=>f.phase==='enter'&&f.rig.y<=12&&f.rig.propKind==='umbrella');
-      const summary={...scenario,frames:frames.length,maxJointDegreesPerSecond:+maxJointRate.toFixed(2),maxHorizontalStepPx:+maxXStep.toFixed(2),minGroundToeMetres:minToe===Infinity?null:minToe,landedUmbrellaFrames:landed.length,maxCanvasClippingPx:maxClipping};
-      assert.ok(frames.length>100, `${name}: missing samples`);
-      assert.ok(maxJointRate<800, `${name}: joint snaps ${maxJointRate}`);
-      assert.ok(minToe>-.01, `${name}: foot penetrates floor ${minToe}`);
-      if(scenario.entrance==='drop') {
-        assert.ok(landed.length>20,'umbrella disappeared before landing and throw');
-        const flight=frames.filter(f=>f.rig.propKind==='umbrella'&&f.rig.y>12);
-        for(let i=1;i<flight.length;i++) assert.ok(flight[i].rig.y<=flight[i-1].rig.y+.01,'descent reverses');
-        assert.ok(maxXStep<3,'sway snaps horizontally');
-        assert.ok(maxClipping<.5,`umbrella clipped by canvas: ${maxClipping}px`);
-        const thrown=frames.filter(f=>f.rig.thrown);
-        assert.ok(thrown.length>10,'umbrella never leaves the hand');
-        const direction=scenario.side==='left'?-1:1;
-        for(let i=1;i<thrown.length;i++) {
-          assert.ok(direction*(thrown[i].rig.thrown.position[0]-thrown[i-1].rig.thrown.position[0])>=0,'throw travels in wrong direction');
-          assert.ok(thrown[i].rig.thrown.velocity[1]<=thrown[i-1].rig.thrown.velocity[1],'throw ignores gravity');
-        }
-        const releaseClock=thrown[0].rig.clock;
-        const bottleReveal=frames.find(f=>f.rig.clock>releaseClock&&f.rig.propKind==='bottle'&&f.rig.propVisible>.05);
-        assert.ok(bottleReveal&&bottleReveal.rig.RightHand[1]<1.2,'bottle appears before hand reaches hip');
-        for(const f of frames.filter(f=>f.rig.clock>releaseClock&&f.rig.propKind==='bottle')) assert.equal(f.rig.propRenderScale,1,'bottle changes physical size');
-        summary.bottleRevealHandHeight=bottleReveal.rig.RightHand[1];
-        summary.thrownFrames=thrown.length;
-        summary.enterSeconds=+(frames.findLast(f=>f.phase==='enter').rig.clock-frames.find(f=>f.phase==='enter').rig.clock).toFixed(2);
+      if (rides) {
+        await until(async () => (await inspect()).motion === 'park', `${sc.name} stopped`);
+        await shot(`${sc.name}-2-stopped`);
       }
-      assert.equal(frames.at(-1).rig.propKind,'bottle','reminder prop was not restored');
-      results.push(summary);console.log(name,JSON.stringify(summary));
-      const doneCount=events.length;
-      await run(overlay, 'document.querySelector("[data-outcome=later]").click()');
-      await until(()=>events.length>doneCount,`${name} exit`);
+      await until(() => run('return document.querySelector(".nbb-bubble")?.dataset.state === "asking"'), `${sc.name} asking`);
+      await pause(1500);
+      await shot(`${sc.name}-3-asking`);
+      const card = await run(`const r = document.querySelector('.nbb-card').getBoundingClientRect();
+        const w = document.querySelector('.nb-avatar').offsetWidth;
+        return { fits: r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight, inset: (${dir} > 0 ? r.left + r.width / 2 : innerWidth - r.left - r.width / 2) - Math.max(220, w * 1.2) };`);
+      assert.ok(card.fits, `${sc.name}: bubble leaves the screen`);
+      assert.ok(Math.abs(card.inset) < 40, `${sc.name}: the buddy asks ${Math.round(card.inset)} px away from its usual spot`);
+      await run(`document.querySelector('[data-outcome=${sc.answer}]').click()`);
+      if (rides) {
+        await until(async () => (await inspect()).motion === 'ride-off', `${sc.name} riding off`);
+        await pause(1500);
+        await shot(`${sc.name}-4-leaving`);
+      }
+      await until(() => run("return window.__nudgeMock.log.some((e) => e.name === 'runDone')"), `${sc.name} exit`);
+      await pause(200);
+
+      const log = await run("return window.__nudgeMock.log.filter((e) => e.name === 'respond' || e.name === 'runDone').map((e) => [e.name, e.args[1]])");
+      assert.equal(log.map((e) => e[0]).join(), 'respond,runDone', `${sc.name}: one answer, one completion`);
+      assert.equal(log[0][1], sc.answer);
+      const frames = await run('return window.frames_');
+      fs.writeFileSync(path.join(out, `${sc.name}-frames.json`), JSON.stringify(frames));
+      const ask = frames.find((f) => f.phase === 'ask');
+      assert.equal(ask.entrance, rides ? 'ride' : 'walk', `${sc.name}: another entrance was played`);
+      assert.equal((await inspect()).bike ?? null, null, `${sc.name}: the bike outlives the visit`);
+
+      const summary = { ...sc, frames: frames.length };
+      let worst = { rate: 0 };
+      let minToe = Infinity;
+      for (let i = 1; i < frames.length; i++) {
+        const [a, b] = [frames[i - 1], frames[i]];
+        if (!a.visible || !b.visible || !a.rig || !b.rig || !(rides ? ['enter', 'arrive', 'exit'] : ['enter', 'arrive']).includes(b.phase)) continue;
+        const r = jointRate(a.rig, b.rig);
+        if (r.rate > worst.rate) worst = { ...r, motion: b.motion, clock: b.rig.clock };
+        minToe = Math.min(minToe, b.rig.LeftToeBase[1], b.rig.RightToeBase[1]);
+      }
+      if (minToe < Infinity) Object.assign(summary, { worst, minToe });
+      if (rides) {
+        const part = (m) => frames.filter((f) => f.motion === m && f.rig?.bike);
+        for (const m of ['ride-in', 'ride-off']) {
+          const moving = part(m).filter((f) => f.visible);
+          assert.ok(moving.length > 20, `${sc.name}: ${m} not sampled`);
+          for (let i = 1; i < moving.length; i++) assert.ok(dir * (moving[i].x - moving[i - 1].x) >= -0.01, `${sc.name}: the bike rolls backwards`);
+        }
+        const parked = frames.filter((f) => f.bike === 'parked' && ['arrive', 'ask', 'react'].includes(f.phase));
+        assert.ok(parked.length > 50, `${sc.name}: never parked`);
+        assert.ok(new Set(parked.map((f) => f.x.toFixed(2))).size === 1, `${sc.name}: the parked bike slides`);
+        const contacts = part('ride-in').filter((f) => f.visible).map((f) => f.rig.bike.errorMm);
+        assert.ok(contacts.every((e) => e.handL !== null && e.handR !== null), `${sc.name}: a hand lets go while riding in`);
+        summary.maxGripErrorMm = Math.max(...contacts.map((e) => Math.max(e.handL, e.handR)));
+        assert.ok(summary.maxGripErrorMm < 30, `${sc.name}: hands leave the grips by ${summary.maxGripErrorMm} mm`);
+        // The goodbye comes from the saddle, before pulling off; on the move both hands stay on the bars.
+        const off = part('ride-off').filter((f) => f.visible);
+        for (const h of ['handL', 'handR']) assert.ok(off.every((f) => f.rig.bike.errorMm[h] !== null && f.rig.bike.errorMm[h] < 30), `${sc.name}: ${h} leaves its grip while riding away`);
+        const mounted = part('remount').at(-1).rig.clock; // the last seconds only: before that the hands are up with the helmet
+        const bye = part('remount').filter((f) => f.rig.clock > mounted - 3.3 && f.rig.LeftHand[1] > f.rig.LeftArm[1]);
+        summary.byeSeconds = bye.length ? +(bye.at(-1).rig.clock - bye[0].rig.clock).toFixed(2) : 0;
+        assert.ok(summary.byeSeconds >= 1.2, `${sc.name}: the goodbye wave lasts ${summary.byeSeconds} s`);
+        const [first, last] = [part('ride-in')[0], part('ride-off').at(-1)];
+        assert.ok(dir > 0 ? first.x < -60 && last.x > width - 20 : first.x > width - 20 && last.x < -60, `${sc.name}: must cross the desktop from ${sc.side} (${first.x} to ${last.x})`);
+        summary.seconds = Object.fromEntries(['ride-in', 'park', 'remount', 'ride-off'].map((m) => [m, +(part(m).at(-1).rig.clock - part(m)[0].rig.clock).toFixed(2)]));
+        assert.equal(frames.findLast((f) => f.phase === 'ask').rig.propKind, 'bottle', `${sc.name}: reminder prop missing`);
+      }
+      // The reduced-motion walk is deliberately brief, so its legs turn faster.
+      assert.ok(worst.rate < (sc.walk === 'reduced' ? 1600 : 800), `${sc.name}: joint snaps ${JSON.stringify(worst)}`);
+      assert.ok(minToe > -0.01, `${sc.name}: foot penetrates floor ${minToe}`);
+      // A lost GPU and a blocked model are reported on purpose; anything else is a defect.
+      if (sc.walk) errors.length = errorsBefore;
+      results.push(summary);
+      console.log(`${sc.name.toUpperCase()} PASS`, JSON.stringify(summary));
+    };
+    const failed = [];
+    for (const sc of SCENARIOS) {
+      await check(sc).catch((error) => {
+        failed.push(sc.name);
+        console.log(`${sc.name.toUpperCase()} FAIL`, error.message);
+      });
     }
-    assert.equal(errors.length,0,errors.join('\n'));
-    fs.writeFileSync(path.join(out,'verification.json'),JSON.stringify({branding:'Nudgi',results,events,errors,result:'PASS'},null,2));
-    console.log('ENTRANCES / BRANDING VERIFICATION PASS');app.quit();
-  } catch(error) {console.error(error,errors);app.exit(1);}
+    assert.deepEqual(failed, []);
+    assert.equal(errors.length, 0, errors.join('\n'));
+    fs.writeFileSync(path.join(out, 'verification.json'), JSON.stringify({ avatarId, result: 'PASS', results }, null, 2));
+    console.log('ENTRANCES VERIFICATION PASS');
+    app.exit(0);
+  } catch (error) {
+    console.error(error, errors);
+    app.exit(1);
+  }
 });

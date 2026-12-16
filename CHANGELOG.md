@@ -3,6 +3,27 @@
 All notable changes to Nudgi are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+## [1.4.0] - 2026-12-16
+
+### Added
+- Bike entrance: your buddy rides in on a red V-twin motorcycle in helmet, leather jacket, gloves and boots, brakes hard,
+  parks it on the side stand, takes the helmet off, gets off and asks the question next to the bike. After your answer
+  they put the helmet back on, wave goodbye from the saddle and ride out across the desktop. Smoke comes from the
+  tyres and the exhaust, and the tank carries your name from settings. It works with Kai and imported avatars, on both
+  sides and at every size. See [docs/BIKE-ENTRANCE.md](docs/BIKE-ENTRANCE.md).
+- Engine, starter, tyre, brake and side stand sounds for the ride, synthesized like the rest and covered by the sound setting.
+- `scripts/capture-motion.cjs` renders frame-stepped contact sheets of any 3D motion in a hidden window.
+
+### Changed
+- Every visit now arrives by motorcycle. It replaces the walk, drop and peek entrances. Reduced motion, 2D buddies and PCs
+  that cannot show the bike get a calm walk instead.
+- Reaching the daily goal ends with a small wheelie on the way out.
+
+### Removed
+- The Entrance setting, the umbrella drop and throw, and the peek. Saved settings from older versions load as before.
+
 ## [1.3.0] - 2026-10-13
 
 ### Added

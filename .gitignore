@@ -18,3 +18,6 @@ assets/brand/
 
 # Bundled 3D Kai is original art (scripts/build-kai.py); personal models stay ignored
 !src/renderer/shared/avatars/models/kai.glb
+# The bike and the rider's helmet are original art too (scripts/build-bike.py, scripts/build-helmet.py)
+!src/renderer/shared/avatars/models/bike.glb
+!src/renderer/shared/avatars/models/helmet.glb

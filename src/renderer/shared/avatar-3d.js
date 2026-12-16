@@ -29,7 +29,8 @@
  */
 
 import { playFx } from './fx.js';
-import { canopyDescent, canopySway } from './entrance-motion.js';
+import { createSmoke } from './smoke.js';
+import { BIKE_URL, HELMET_URL, chromeEnv, cloneBike, makeGear, paintName, readBike, readHelmet, rideShape, settleHelmet, twinShake, underHelmet } from './rider-3d.js';
 
 export const ME3D_ID = 'me3d';
 export const ME3D_INFO = Object.freeze({
@@ -53,11 +54,22 @@ export const KAI3D_URL = new URL('./avatars/models/kai.glb', import.meta.url).hr
 
 const MODEL_URL = new URL('./avatars/models/me.glb', import.meta.url).href;
 const MODEL_H = 1.863; // feet → hair top (m)
-const PAD_TOP = 0.52; // canvas headroom above the hair (× height): raised arms, umbrella, hops
+const PAD_TOP = 0.52; // canvas headroom above the hair (× height): raised arms, hops
 const PAD_BOTTOM = 0.06; // below the soles: contact shadow
 const WIDTH_F = 0.8; // av.width = height × WIDTH_F (canvas box)
 const FOV = 22; // vertical field of view of the canvas frustum (deg)
 const CAM_Y = 1.42; // camera height (m), slightly above chest height; horizontal view + lens shift
+const BIKE_PAD = 0.72; // extra canvas on each side while a bike is out (× height): nose, tail and the headlight's beam
+const BIKE_Z = -0.62; // the bike's depth plane (m): far enough back for the buddy to stand in front of it once parked
+const PARK_BACK = 0.72; // how far behind the saddle the buddy waits (m)
+const HELMET_OFF = 0.42; // share of the helmet's way to the tank that takes it clear of the head
+const HELMET_TURN = 50; // how far it is turned to the viewer on the tank (deg)
+const STEER_LOCK = 10; // bars turned left on the stand (deg); more would put a grip in front of the name on the tank
+const CRANK_MS = 350; // starter motor before the engine catches (sound.js starts firing after the same time)
+const SEAT_UP = 0.095; // hip joints above the saddle (m)
+const SEAT_BACK = 0.02;
+const ARCH = 0.42; // where a foot peg sits under the sole: share of the way from the ankle to the ball
+const BAR_R = 0.017; // handlebar grip radius (m)
 const D2R = Math.PI / 180;
 const TAU = Math.PI * 2;
 const CANCEL = Symbol('nb3d-cancel');
@@ -94,6 +106,20 @@ function spring(s, target, dt, tau) {
   const tmp = (s.vel + w * x) * dt;
   s.vel = (s.vel - w * tmp) * e;
   s.v = target + (x + tmp) * e;
+}
+
+// Smooth path through points[i] at times[i], at rest at both ends.
+function catmull(points, times, t, out) {
+  let i = 0;
+  while (i < times.length - 2 && t > times[i + 1]) i++;
+  const h = times[i + 1] - times[i];
+  const u = clamp((t - times[i]) / h, 0, 1);
+  const tan = (k) => (k <= 0 || k >= points.length - 1 ? new T.Vector3() : points[k + 1].clone().sub(points[k - 1]).multiplyScalar(h / (times[k + 1] - times[k - 1])));
+  const u2 = u * u;
+  const u3 = u2 * u;
+  return out.set(0, 0, 0)
+    .addScaledVector(points[i], 2 * u3 - 3 * u2 + 1).addScaledVector(tan(i), u3 - 2 * u2 + u)
+    .addScaledVector(points[i + 1], -2 * u3 + 3 * u2).addScaledVector(tan(i + 1), u3 - u2);
 }
 
 // ------------------------------------------------------------------------------------------------- lazy three.js
@@ -216,6 +242,29 @@ function loadTemplate(modelUrl = MODEL_URL) {
     templates.delete(templates.keys().next().value);
   }
   return templateP;
+}
+
+let bikeP = null;
+function loadBike() {
+  bikeP ||= (async () => {
+    await loadLib();
+    const load = async (url) => {
+      const buf = await fetchArrayBuffer(url);
+      const loader = new GLTFLoaderC();
+      loader.register((parser) => {
+        parser.textureLoader = new T.TextureLoader(parser.options.manager);
+        return { name: 'nb_img_textures' };
+      });
+      return new Promise((res, rej) => loader.parse(buf, '', res, rej));
+    };
+    const [bike, helmet] = await Promise.all([
+      load(BIKE_URL).then(readBike),
+      load(HELMET_URL).then((g) => readHelmet(T, g)).catch((e) => console.warn('[avatar-3d] riding without a helmet', e)),
+    ]);
+    return Object.assign(bike, { helmet: helmet || null });
+  })();
+  bikeP.catch(() => { bikeP = null; });
+  return bikeP;
 }
 
 function prepareMaterials(scene) {
@@ -446,9 +495,11 @@ const CH = {
   wLf: [0, 0.1], wLd: [0, 0.1], wLt: [0, 0.1], wRf: [0, 0.1], wRd: [0, 0.1], wRt: [0, 0.1],
   gripR: [1, 0.09], fistL: [0, 0.09], fistR: [0, 0.09], openL: [0, 0.09], openR: [0, 0.09],
   aTilt: [0, 0.13], aRoll: [0, 0.13], solveR: [1, 0.15], palmW: [0, 0.15], palmX: [0, 0.15], palmY: [0, 0.15], palmZ: [1, 0.15],
-  propVis: [1, 0.07], umbrellaOpen: [1, 0.09],
+  propVis: [1, 0.07],
   stance: [0.1, 0.2], fLz: [0, 0.12], fRz: [0, 0.12], fLy: [0, 0.08], fRy: [0, 0.08], fLp: [0, 0.1], fRp: [0, 0.1],
   breath: [1, 0.5], sway: [1, 0.5],
+  // riding: hips on the saddle, palms and soles on their targets (0 = free, 1 = exact), fingers around a bar
+  seatW: [0, 0.07], hwL: [0, 0.06], hwR: [0, 0.06], fwL: [0, 0.05], fwR: [0, 0.05], barL: [0, 0.08], barR: [0, 0.08],
 };
 const CH_NAMES = Object.keys(CH);
 const MIRROR = new Set(['yawOff', 'hipX', 'hipYaw', 'hipRoll', 'spineYaw', 'spineRoll', 'chestYaw', 'chestRoll', 'neckYaw', 'neckRoll', 'headYaw', 'headRoll']);
@@ -495,14 +546,13 @@ const POSES = {
     mirror: true, facingAmt: 0.42, spineRoll: -9, chestRoll: -4, headRoll: -9, hipX: 0.02, hipRoll: 3,
     hLx: 0.12, hLy: -0.42, hLz: 0.1, hRx: -0.1, hRy: -0.44, hRz: 0.1, openL: 0.3,
   },
-  umbrella: {
-    propOverride: 'umbrella',
-    hRx: -0.1, hRy: 0.21, hRz: 0.12, pRx: -1, pRy: 0.75, pRz: -0.15, aRoll: -5, aTilt: -2,
-    umbrellaOpen: 1, sway: 0.2,
-    hLx: 0.15, hLy: -0.4, hLz: 0.11, openL: 0.5, headPitch: -6,
+  // On the bike: leaning into low bars, knees against the tank, head level.
+  ride: {
+    seatW: 1, hwL: 1, hwR: 1, fwL: 1, fwR: 1, barL: 1, barR: 1, propVis: 0, sway: 0, breath: 0.5,
+    spinePitch: 22, chestPitch: 5, neckPitch: -10, headPitch: -9, shLUp: -4, shRUp: -4, shLFwd: 17, shRFwd: 17,
   },
 };
-export const POSE_NAMES_3D = Object.keys(POSES);
+export const POSE_NAMES_3D = Object.keys(POSES).filter((n) => n !== 'ride');
 
 const MOOD = {
   neutral: { speed: 1, step: 1, lift: 1, arm: 1, bob: 1, lean: 3, breathHz: 0.24, breath: 1, sway: 1, post: {} },
@@ -541,11 +591,29 @@ const PROP3D = {
   glass: { grip: 0.036, spout: 0.075, drinkTilt: 98, water: true, level: 0.7 },
   mug: { grip: 0.009, spout: 0.07, drinkTilt: 72 },
   phone: { grip: 0.011, spout: 0.06, drinkTilt: 0, flat: true },
-  umbrella: { grip: 0.012, spout: 0, drinkTilt: 0 },
   sprite: { grip: 0.028, spout: 0.02, drinkTilt: 0, sprite: true },
   none: { grip: 0.03, spout: 0, drinkTilt: 0, empty: true },
 };
 const SPRITE_EMOJI = { pill: '💊', dumbbell: '🏋️', glasses: '👓', book: '📖', emoji: '💧' };
+// The far leg's way over the tail when getting off (ground frame, metres, under the ankle); near = +1 left, -1 right.
+const SWING_OFF = (near) => [
+  { t: 0, p: [-near * 0.34, near > 0 ? 0.03 : 0, near > 0 ? 0.06 : 0.07], yaw: -near * 12, psi: near > 0 ? 13 : 0, pole: [-near * 0.45, 0.1, 1] }, // see _groundSpot
+  { t: 0.24, p: [-near * 0.42, 0.42, -0.26], yaw: -near * 20, psi: 38, pole: [-near * 0.6, 0, 0.9] },
+  { t: 0.49, p: [-near * 0.02, 0.88, -0.4], yaw: near * 8, psi: 52, pole: [-near * 0.9, -0.45, 0.1] },
+  { t: 0.765, p: [near * 0.4, 0.6, -0.5], yaw: near * 10, psi: 40, pole: [-near * 0.35, -0.6, 0.7] },
+  { t: 1, p: [near * 0.37, 0, -0.22], yaw: 0, psi: 0, pole: [0, 0, 1] },
+];
+// The helmet's way between head (0) and tank (1), with the metres it has covered at each point: hands at an even pace.
+const LID_WAY = [[0, 0], [HELMET_OFF, 0.27], [0.62, 0.84], [0.7, 0.89], [0.88, 1.09], [1, 1.18]];
+function lidEase(from, to) {
+  const read = (v, i, o) => {
+    const n = clamp(LID_WAY.findIndex((p) => p[i] >= v), 1, LID_WAY.length - 1);
+    const [a, b] = [LID_WAY[n - 1], LID_WAY[n]];
+    return lerp(a[o], b[o], clamp((v - a[i]) / (b[i] - a[i]), 0, 1));
+  };
+  const [m0, m1] = [read(from, 0, 1), read(to, 0, 1)];
+  return (u) => (read(lerp(m0, m1, EASE3D.inOutSine(u)), 1, 0) - from) / (to - from);
+}
 const PROP_IDS = ['bottle', 'glass', 'phone', 'mug', 'pill', 'dumbbell', 'glasses', 'book', 'emoji', 'none'];
 
 // ------------------------------------------------------------------------------------------------- shared ticker
@@ -622,11 +690,14 @@ class Avatar3D {
     this._destroyed = false;
     this._loaded = new Promise((resolve) => { this._loadResolve = resolve; });
     this._walkRequest = 0;
+    this._bike = null; // see _seatOnBike
+    this._bikeObj = null;
+    this._bikeRequest = 0;
+    this._rx = this._rz = 0;
     this._ready = false;
     this._failed = false;
     this._propId = 'none';
     this._emoji = '';
-    this._propOverride = null;
     this._exprName = 'neutral';
     this._talkUntil = 0;
     this._track = null;
@@ -744,16 +815,16 @@ class Avatar3D {
       this._glide.resolve(false);
       this._glide = null;
     }
+    if (this._bike?.ride) {
+      this._bike.ride.resolve(false);
+      this._bike.ride = null;
+    }
     this._emit('error', { error: err });
     if (this._onFail) this._onFail(err);
   }
 
   _initGL(tpl) {
     const renderer = new T.WebGLRenderer({ canvas: this._canvas, alpha: true, antialias: true, premultipliedAlpha: true, powerPreference: 'default' });
-    renderer.setClearColor(0x000000, 0);
-    renderer.outputColorSpace = T.SRGBColorSpace;
-    renderer.toneMapping = T.NeutralToneMapping;
-    renderer.toneMappingExposure = 1.04;
     renderer.localClippingEnabled = true;
     this._renderer = renderer;
     this._canvas.addEventListener('webglcontextlost', (e) => {
@@ -765,27 +836,11 @@ class Avatar3D {
 
     const scene = new T.Scene();
     this._scene = scene;
-    const pm = new T.PMREMGenerator(renderer);
-    const envScene = makeStudio();
-    this._envRT = pm.fromScene(envScene, 0.035);
-    disposeTree(envScene);
-    pm.dispose();
-    scene.environment = this._envRT.texture;
-    scene.environmentIntensity = 0.55;
-
-    const hemi = new T.HemisphereLight(0xdfe8ff, 0x3b3330, 0.85);
-    const key = new T.DirectionalLight(0xfff0e2, 2.5);
-    key.position.set(-2.4, 3.4, 3.6);
-    const rim = new T.DirectionalLight(0xa4dcff, 3.2);
-    rim.position.set(2.6, 2.6, -3.2);
-    const rim2 = new T.DirectionalLight(0xc6d8ff, 1.3);
-    rim2.position.set(-2.8, 1.8, -2.6);
-    const fill = new T.DirectionalLight(0xffffff, 0.45);
-    fill.position.set(1.8, 0.6, 3);
-    scene.add(hemi, key, rim, rim2, fill);
+    this._envRT = lightStudio(renderer, scene);
 
     this._camera = new T.PerspectiveCamera(FOV, 1, 0.1, 50);
     this._root = new T.Group();
+    this._rootInv = new T.Matrix4();
     scene.add(this._root);
     const model = cloneSkinned(tpl.scene);
     this._model = model;
@@ -842,6 +897,7 @@ class Avatar3D {
     this._fingerAng = { L: {}, R: {} };
     for (const side of ['L', 'R']) {
       const h = this._rest[`hand${side}`];
+      h.bar = h.bar || solveGrip(h, { c: new T.Vector3(h.cx, h.knY - 0.02, h.palmZ + BAR_R), d: h.lateral.clone(), r: BAR_R, opp: 0.55 });
       h.fist = h.fist || solveGrip(h, { c: new T.Vector3(h.cx, h.knY - 0.022, h.palmZ + 0.012), d: new T.Vector3(1, 0, 0), r: 0.012, opp: 0.55 });
     }
     this._footG = { L: new T.Vector3(), R: new T.Vector3() };
@@ -878,7 +934,7 @@ class Avatar3D {
     const h = this._height;
     this._k = h / (this._modelH || MODEL_H); // px per metre
     this._width = Math.round(h * WIDTH_F);
-    this._padSide = this._throwCanvas ? Math.round(h * 1.1) : 0;
+    this._padSide = this._bike ? Math.round(h * BIKE_PAD) : 0;
     this._cw = this._width + this._padSide * 2;
     this._ch = Math.round(h * (1 + PAD_TOP + PAD_BOTTOM));
     this._padTop = Math.round(h * PAD_TOP);
@@ -889,6 +945,7 @@ class Avatar3D {
       this._renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
       this._renderer.setSize(this._cw, this._ch, false);
       this._fitCamera();
+      if (this._ready) this._renderer.render(this._scene, this._camera); // resizing clears the canvas
     }
     this._writeEl();
   }
@@ -897,7 +954,7 @@ class Avatar3D {
     const k = this._k;
     const spanH = this._ch / k;
     const spanW = this._cw / k;
-    const d = this._throwCameraDistance || spanH / 2 / Math.tan((FOV * D2R) / 2);
+    const d = spanH / 2 / Math.tan((FOV * D2R) / 2);
     const yBot = -(this._ch - this._padTop - this._height) / k;
     const yTop = yBot + spanH;
     const cam = this._camera;
@@ -926,7 +983,7 @@ class Avatar3D {
       this._propRoot.remove(c);
       disposeTree(c);
     }
-    const id = this._propOverride || this._propId;
+    const id = this._propId;
     const kind = PROP3D[id] ? id : id === 'none' ? 'none' : 'sprite';
     const meta = PROP3D[kind];
     this._propKind = kind;
@@ -967,71 +1024,6 @@ class Avatar3D {
     this._liquid.level = this._liquid.target = meta.level ?? 0;
   }
 
-  _reserveThrowFrame() {
-    if (this._throwCanvas) return;
-    this._throwCameraDistance = this._camD;
-    this._throwCanvas = true;
-    this._applySize();
-  }
-
-  _tossUmbrella(dir) {
-    if (!this._prop || this._propKind !== 'umbrella') return Promise.resolve(false);
-    if (this._thrown) this._clearThrown();
-    this._reserveThrowFrame();
-    const object = this._prop.group;
-    this._root.updateMatrixWorld(true);
-    // attach preserves the complete world transform: the umbrella cannot teleport on release.
-    this._scene.attach(object);
-    const promise = new Promise(resolve => {
-      this._thrown = { object, velocity: new T.Vector3(dir * 4.8, 1, 0), age: 0,
-        spin: new T.Vector3(0.18, 0.4, -dir).normalize(), resolve, cameraDistance: this._camD };
-    });
-    this._prop = null;
-    this._propKind = 'none';
-    this._propMeta = PROP3D.none;
-    this._S.propVis.v = this._F.propVis = 0;
-    this._S.propVis.vel = 0;
-    this._setPose('idle', 500);
-    this._applySize();
-    this._emit('throw', { dir });
-    return promise;
-  }
-
-  _updateThrown(dt) {
-    const thrown = this._thrown;
-    if (!thrown || dt <= 0) return;
-    thrown.age += dt;
-    // Gravity is integrated analytically for the frame; spin continues after the hand releases.
-    thrown.object.position.addScaledVector(thrown.velocity, dt);
-    thrown.object.position.y -= 0.5 * 9.81 * dt * dt;
-    thrown.velocity.y -= 9.81 * dt;
-    thrown.object.quaternion.premultiply(new T.Quaternion().setFromAxisAngle(thrown.spin, 3.4 * dt));
-    thrown.object.updateMatrixWorld(true);
-    const box = new T.Box3().setFromObject(thrown.object);
-    const inv = this._root.matrixWorld.clone().invert();
-    const points=[];
-    for(const x of [box.min.x,box.max.x]) for(const y of [box.min.y,box.max.y]) for(const z of [box.min.z,box.max.z]) {
-      const p=this._project(new T.Vector3(x,y,z).applyMatrix4(inv),{});
-      points.push({x:p.x+this._x,y:p.y+this._elTop()});
-    }
-    const outside = Math.min(...points.map(p=>p.x)) > this._hostW + 8 || Math.max(...points.map(p=>p.x)) < -8 || Math.min(...points.map(p=>p.y)) > this._hostH + 8;
-    if (outside || thrown.age > 2) this._clearThrown();
-  }
-
-  _clearThrown() {
-    const thrown = this._thrown;
-    if (!thrown && !this._throwCanvas) return;
-    if (thrown) {
-      thrown.object.removeFromParent();
-      disposeTree(thrown.object);
-      this._thrown = null;
-    }
-    this._throwCanvas = false;
-    this._throwCameraDistance = null;
-    this._applySize();
-    thrown?.resolve(true);
-  }
-
   _updateProp(dt) {
     const p = this._prop;
     const vis = clamp(this._F.propVis, 0, 1);
@@ -1040,12 +1032,6 @@ class Avatar3D {
     // Held objects retain their size; visibility fades never inflate a bottle or break its grip.
     p.group.scale.setScalar(1);
     for (const fade of p.fades || []) fade.material.opacity = fade.opacity * vis;
-    if (p.canopy) {
-      const open = clamp(this._F.umbrellaOpen, 0, 1);
-      // Fold fabric toward the shaft; grip and shaft remain at their physical size.
-      p.canopy.scale.set(0.045 + 0.955 * open, 1.8 - 0.8 * open, 0.045 + 0.955 * open);
-      p.canopy.position.y = -0.28 * (1 - open);
-    }
     if (p.water) {
       // keep the liquid level horizontal in world space (clipping plane through the fill point)
       const L = this._liquid;
@@ -1113,11 +1099,6 @@ class Avatar3D {
     this._pose = p;
     this._poseT0 = this._clock;
     this._poseDur = Math.max(0.001, ms / 1000);
-    const over = p.propOverride || null;
-    if (over !== this._propOverride) {
-      this._propOverride = over;
-      this._mountProp();
-    }
   }
 
   // hand-target spec → [x, y, z] relative to the side's shoulder joint, in chest space
@@ -1164,6 +1145,7 @@ class Avatar3D {
     }
     this._step(dtReal * this._ts);
     if (this._visible()) this._render();
+    else if (this._smokeOn) this._drawSmoke();
     this._maybeSleep();
   }
 
@@ -1174,11 +1156,11 @@ class Avatar3D {
   }
 
   _offscreen() {
-    return this._x + this._width < -40 || this._x > this._hostW + 40 || this._y > this._hostH + this._height * 1.6;
+    return this._x + this._width + this._padSide < -40 || this._x - this._padSide > this._hostW + 40 || this._y > this._hostH + this._height * 1.6;
   }
 
   _maybeSleep() {
-    const idle = !this._loco && !this._glide && !this._action && !this._timers.length && this._ts !== 0;
+    const idle = !this._loco && !this._glide && !this._bike?.ride && !this._action && !this._timers.length && !this._smokeOn && this._ts !== 0;
     if (idle && (this._offscreen() || this.el.style.visibility === 'hidden' || document.hidden)) {
       this._sleeping = true;
       live.delete(this);
@@ -1188,6 +1170,13 @@ class Avatar3D {
   _render() {
     if (!this._renderer) return;
     this._renderer.render(this._scene, this._camera);
+    if (this._smokeOn) this._drawSmoke();
+  }
+
+  // Smoke hangs on the stage after its maker has gone; one last draw wipes the canvases.
+  _drawSmoke() {
+    this._smoke.draw();
+    this._smokeOn = this._smoke.active;
   }
 
   _fireTimers(now) {
@@ -1218,6 +1207,8 @@ class Avatar3D {
     const now = this._clock;
     this._fireTimers(now);
     this._updateLoco(dt);
+    if (this._bike) this._updateBike(dt);
+    if (this._smokeOn) this._smoke.step(dt);
     // channels: action tween ?? pose blend → spring
     const F = this._F;
     for (const name of CH_NAMES) {
@@ -1242,7 +1233,6 @@ class Avatar3D {
     if (this._bones) {
       this._solve(dt);
       this._updateProp(dt);
-      this._updateThrown(dt);
       this._updateShadows();
     }
   }
@@ -1333,7 +1323,7 @@ class Avatar3D {
     F.headRoll += mc.roll.v;
     // cursor look (neck 35 %, head 65 %, a little chest)
     const tl = this._trackLook || { yaw: 0, pitch: 0 };
-    const busyHead = this._action && this._action.ownsHead ? 0.25 : 1;
+    const busyHead = (this._action && this._action.ownsHead ? 0.25 : 1) * (1 - F.seatW);
     if (dt > 0) {
       spring(this._lookS.yaw, this._track ? tl.yaw * busyHead : 0, dt, 0.17);
       spring(this._lookS.pitch, this._track ? tl.pitch * busyHead : 0, dt, 0.17);
@@ -1346,6 +1336,34 @@ class Avatar3D {
     F.neckPitch += lp * 0.35;
     F.headPitch += lp * 0.65;
     F.headRoll += ly * -0.08;
+    // riding: lean with the throttle and brake, one glance at the viewer on the way in
+    const bk = this._bike;
+    if (bk) {
+      const on = F.seatW;
+      F.spinePitch += (bk.sway.v + bk.tuck) * on;
+      F.headPitch -= bk.tuck * 0.8 * on;
+      // nose up: the rider folds forward and keeps the eyes on the road
+      F.spinePitch += bk.lift * 0.6;
+      F.headPitch += bk.lift * 0.4;
+      // waving: torso opens toward the viewer, chest up, head tilted (or hanging, when sad)
+      const sad = this._mood === 'sad';
+      F.barL *= 1 - bk.wave;
+      F.spineYaw += (sad ? 4 * bk.near : bk.near > 0 ? 5 : -9) * bk.wave;
+      F.chestPitch -= (sad ? 0 : 5) * bk.wave;
+      F.headRoll += bk.near * (sad ? 2 : 5) * bk.wave;
+      F.shLUp += (sad ? 0 : 6) * bk.wave;
+      F.shLFwd += (sad ? 0 : 15) * bk.wave; // the hand well ahead of the helmet
+      if (bk.ride?.gentle) F.headPitch += 9 * on;
+      // lean in when a held target is further than the arms (measured by last frame's arm solve)
+      bk.reach += bk.over > 0 ? bk.over * 2700 * Math.min(dt, 1 / 50) : -bk.reach * (Math.max(F.hwL, F.hwR) > 0.3 ? 2.5 : 5) * dt;
+      bk.over = 0;
+      F.spinePitch += bk.reach;
+      F.headPitch -= bk.reach * 0.7;
+      F.neckPitch -= bk.sway.v * 0.6 * on;
+      F.neckYaw += bk.near * 22 * bk.glance;
+      F.headYaw += bk.near * 38 * bk.glance;
+      F.headPitch += bk.shake * 0.35 * on;
+    }
     // talking: subtle head bob
     if (now < this._talkUntil) {
       const env = clamp((this._talkUntil - now) / 0.25, 0, 1);
@@ -1356,10 +1374,10 @@ class Avatar3D {
     // head leads body turns
     const yawErr = this._yawTarget() - this._yaw.v;
     F.neckYaw += clamp(yawErr * 0.3, -24, 24);
-    // airborne (drop entrance / long falls): legs dangle
+    // airborne (hops / long falls): legs dangle
     // y also includes the director's 10px ground margin. Only real altitude is airborne.
     const altitude = Math.max(0, this._y - 12) / this._k + Math.max(0, F.rootY);
-    const airT = this._propKind === 'umbrella' ? smooth(altitude / 0.6) : clamp(altitude / 0.12, 0, 1);
+    const airT = clamp(altitude / 0.12, 0, 1);
     if (dt > 0) spring(this._air, airT, dt, 0.18);
     // gait layers
     if (walking > 0.001) this._gaitLayers(F, walking, md);
@@ -1583,18 +1601,9 @@ class Avatar3D {
     const gl = this._glide;
     const t = clamp((this._clock - gl.t0) / gl.dur, 0, 1);
     const e = gl.ease(t);
-    const pendulum = canopySway(t);
-    const kpx = this._height / 300;
-    const swayX = gl.sway ? pendulum.offset * gl.sway : 0;
     const prevX = this._x;
-    this._x = lerp(gl.x0, gl.x1, e) + swayX * kpx;
+    this._x = lerp(gl.x0, gl.x1, e);
     this._y = lerp(gl.y0, gl.y1, e);
-    const sr = this._S.hipRoll;
-    if (gl.sway) {
-      sr.dyn = pendulum.roll * Math.min(3, gl.sway * 0.18);
-      this._S.spineRoll.dyn = -sr.dyn * 0.4;
-      this._S.aRoll.dyn = -sr.dyn * 0.35;
-    }
     // sliding along the ground: drive the gait by distance so the feet step instead of skating
     const dx = Math.abs(this._x - prevX);
     const g = this._gait;
@@ -1621,11 +1630,675 @@ class Avatar3D {
     if (t >= 1) {
       this._x = gl.x1;
       this._y = gl.y1;
-      sr.dyn = this._S.spineRoll.dyn = this._S.aRoll.dyn = 0;
       this._glide = null;
       this._writeEl();
       gl.resolve(true);
     }
+  }
+
+  // ---------------------------------------------------------------------------------------------- bike
+  /*
+   * While a bike is out, the avatar box (av.x) marks the bike's saddle and the buddy moves relative to it:
+   * _rx/_rz is the root's offset in metres. The rider is held by constraints evaluated from the bike's current pose every
+   * frame: the hips follow the saddle (seatW), palms close on targets (hwL/hwR) and soles stand on targets (fwL/fwR), so
+   * contact survives braking, leaning and engine shake. A target change is a timed blend between two target specs.
+   */
+  _seatOnBike(tpl, dir, name) {
+    if (!this._bikeObj) {
+      this._chromeRT = chromeEnv(T, this._renderer);
+      this._bikeObj = cloneBike(T, tpl, this._chromeRT.texture);
+      this._gear = makeGear(T, this._model, this._rest, new T.Vector3(0, 0, 1).applyQuaternion(this._rest.handL.W0));
+      this._hair = [];
+      if (tpl.helmet) this._model.traverse((o) => {
+        if (!o.isMesh || !/hair|tuft/i.test(o.name) || /^gear_/.test(o.name)) return;
+        const uniforms = { nbHelmet: { value: new T.Matrix4() }, nbUnder: { value: 1 } };
+        const wear = (m) => underHelmet(m, tpl.helmet.box, uniforms);
+        this._hair.push({ mesh: o, own: o.material, under: Array.isArray(o.material) ? o.material.map(wear) : wear(o.material), uniforms });
+      });
+      const ear = this._anchorDefs.ear_l?.[1] || ANCHORS.ear_l[1];
+      const w = clamp(Math.abs(ear[0]) / 0.094, 0.9, 1.25);
+      this._helmetScale = new T.Vector3(w, clamp(1 + (w - 1) * 0.35, 0.95, 1.1), w);
+      const soft = blobTexture(true);
+      this._bikeFx = { soft, beam: null, shadows: [] };
+      const glow = new T.Sprite(new T.SpriteMaterial({ map: soft, transparent: true, depthWrite: false, opacity: 0, color: 0xfff1cf, blending: T.AdditiveBlending }));
+      glow.renderOrder = 8;
+      this._bikeFx.glow = glow;
+      if (this._bikeObj.lamp) {
+        glow.position.copy(this._bikeObj.lamp);
+        glow.position.z += 0.03;
+        this._bikeObj.n.steer.add(glow);
+        // a faint cone of light in the plane the viewer sees, aimed slightly at the road
+        const beam = new T.Mesh(new T.PlaneGeometry(1, 1), new T.MeshBasicMaterial({ map: beamTexture(), transparent: true, depthWrite: false, opacity: 0, color: 0xffedc4, blending: T.AdditiveBlending, side: T.DoubleSide, toneMapped: false }));
+        beam.scale.set(0.95, 0.62, 1);
+        beam.renderOrder = 8;
+        this._bikeFx.beam = beam;
+        this._bikeObj.sprung.add(beam);
+      }
+      for (const [z, sx, sy, o] of [[this._bikeObj.axle.z / 2 - 0.2, 0.8, 2.5, 0.42], [this._bikeObj.axle.z, 0.24, 0.62, 0.6], [this._bikeObj.rest.wheel_rear.p.z, 0.27, 0.62, 0.6]]) {
+        const m = new T.Mesh(this._shadow.body.geometry, new T.MeshBasicMaterial({ map: this._shadowTex, transparent: true, depthWrite: false, opacity: o, toneMapped: false, color: 0x070b14 }));
+        m.rotation.x = -Math.PI / 2;
+        m.scale.set(sx, sy, 1);
+        m.position.set(0, 0.0015, z);
+        m.renderOrder = -2;
+        this._bikeObj.place.add(m);
+        this._bikeFx.shadows.push(m);
+      }
+    }
+    const O = this._bikeObj;
+    this._letterTank(name);
+    this._bike = {
+      tpl, dir, near: -dir, mode: 'riding', ride: null, v: 0, a: 0, spin: 0,
+      vals: { lean: 0, stand: 0, steer: 0, helmet: 0, visor: 0, throttle: 0, rootX: 0, rootZ: BIKE_Z },
+      tweens: {}, engine: true, crank: 0, shake: 0, rpm: 0.15, sentRpm: -1, smokeT: 0, glow: 1, rumble: 0, spinRear: 0, slip: 0, tuck: 0, tyreT: 0, rock: { v: 0, vel: 0 }, brake: 0, pulse: 0, pulseN: 0, wisp: 0, wave: 0, lift: 0,
+      pitch: { v: 0, vel: 0 }, drop: { v: 0, vel: 0 }, sway: { v: 0, vel: 0 }, glance: 0, over: 0, reach: 0,
+      hand: { L: null, R: null }, foot: { L: null, R: null }, take: { L: 1, R: 1 },
+    };
+    for (const side of ['L', 'R']) {
+      this._bike.hand[side] = { from: null, to: { grip: true }, t0: 0, dur: 0, ease: EASE3D.inOut, arc: null };
+      this._bike.foot[side] = { from: null, to: { board: true }, t0: 0, dur: 0, ease: EASE3D.inOut, arc: null };
+    }
+    this._scene.add(O.place);
+    if (O.helmet) {
+      this._root.add(O.helmet);
+      O.helmet.scale.copy(this._helmetScale);
+      const stands = (O.stands ||= {});
+      stands[dir] ||= settleHelmet(T, tpl, this._helmetScale, -dir * HELMET_TURN * D2R);
+    }
+    this._gear.show(true);
+    for (const h of this._hair) {
+      h.mesh.material = h.under;
+      h.mesh.onBeforeRender = (r, s, cam) => h.uniforms.nbHelmet.value.copy(O.helmet.matrixWorld).invert().multiply(cam.matrixWorld);
+    }
+    this._rx = 0;
+    this._rz = BIKE_Z;
+    this._facing = dir;
+    this._yaw.v = dir * 90;
+    this._yaw.vel = 0;
+    this._hingeNormals = {};
+    this._setPose('ride', 1);
+    this._poseDur = 0;
+    this._S.propVis.v = this._F.propVis = 0;
+    this._applySize();
+    this._step(0, true);
+    for (let i = 0; i < 16; i++) { // lean in until the hands reach the bars, before anyone sees it
+      this._bike.reach += Math.max(0, this._bike.over) * 60;
+      this._step(0, true);
+    }
+  }
+
+  // The decals on the tank; a model without them stays blank.
+  _letterTank(name) {
+    const O = this._bikeObj;
+    const decals = [O.n.tank_name_l, O.n.tank_name_r].filter(Boolean);
+    if (!decals.length) return;
+    this._bikeFx.name = paintName(T, name, Number(decals[0].userData?.aspect) || 4);
+    for (const d of decals) d.traverse((m) => {
+      if (!m.isMesh) return;
+      Object.assign(m.material, { map: this._bikeFx.name, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, needsUpdate: true });
+      m.material.color.set(0xffffff);
+    });
+  }
+
+  _clearBike() {
+    const B = this._bike;
+    if (!B) return;
+    this._bike = null;
+    if (B.ride) B.ride.resolve(false);
+    const O = this._bikeObj;
+    O.place.removeFromParent();
+    O.helmet?.removeFromParent();
+    this._smoke?.clear();
+    this._bikeFx.name?.dispose();
+    this._gear.show(false);
+    for (const h of this._hair) {
+      h.mesh.material = h.own;
+      delete h.mesh.onBeforeRender;
+    }
+    this._rx = this._rz = 0;
+    this._root.position.set(0, 0, 0);
+    for (const ch of ['seatW', 'hwL', 'hwR', 'fwL', 'fwR', 'barL', 'barR', 'hipX', 'hipY', 'hipZ']) Object.assign(this._S[ch], { v: 0, vel: 0, act: null });
+    Object.assign(this._S.propVis, { v: 1, vel: 0, act: null });
+    this._hingeNormals = {};
+    if (this._poseName === 'ride') this._setPose('idle', 1);
+    this._applySize();
+  }
+
+  _disposeBike() {
+    this._clearBike();
+    if (!this._bikeObj) return;
+    for (const m of this._bikeObj.materials) m.dispose();
+    for (const m of this._bikeFx.shadows) m.material.dispose();
+    this._bikeFx.glow.material.dispose();
+    const { beam } = this._bikeFx;
+    if (beam) for (const x of [beam.geometry, beam.material.map, beam.material]) x.dispose();
+    this._bikeFx.soft.dispose();
+    this._chromeRT.dispose();
+    this._gear.dispose();
+    for (const h of this._hair) for (const m of [h.under].flat()) m.dispose();
+    this._bikeObj = this._bikeFx = this._gear = null;
+  }
+
+  // Jumps to the end state of an interrupted park / remount, so a cancelled action never leaves the rider mid-air.
+  _settleBike(mode) {
+    const B = this._bike;
+    if (!B) return;
+    B.tweens = {};
+    B.bye = null;
+    const parked = mode === 'parked';
+    B.mode = mode;
+    B.engine = !parked;
+    if (parked) this._bikeEvent('cut');
+    const at = this._besideBike();
+    Object.assign(B.vals, parked ? { lean: 1, stand: 1, steer: STEER_LOCK, helmet: 1, visor: 1, throttle: 0, rootX: at.x, rootZ: 0 } : { lean: 0, stand: 0, steer: 0, helmet: 0, visor: 0, throttle: 0, rootX: 0, rootZ: BIKE_Z });
+    for (const side of ['L', 'R']) {
+      B.hand[side] = { from: null, to: { grip: true }, t0: 0, dur: 0, ease: EASE3D.inOut, arc: null };
+      B.foot[side] = { from: null, to: parked ? null : this._groundSpot(side), t0: 0, dur: 0, ease: EASE3D.inOut, arc: null };
+    }
+    this._facing = parked ? 0 : B.dir;
+    this._setPose(parked ? 'idle' : 'ride', 300);
+  }
+
+  _bikeEvent(type, data) {
+    this._emit('bike', { type, ...data });
+  }
+
+  // The buddy's standing spot once parked: next to the rear wheel, in the avatar's usual depth plane.
+  _besideBike() {
+    return { x: -this._bike.dir * PARK_BACK, z: 0 };
+  }
+
+  // Boots on the ground either side of the saddle. With the bike on its stand the right side is the high one: that heel comes up.
+  _groundSpot(side, leaning = false) {
+    const sg = side === 'L' ? 1 : -1;
+    if (leaning && side === 'R') return { space: 'ground', p: [-0.34, 0.03, 0.06], psi: 13, yaw: -12, pole: [-0.4, 0.1, 1] };
+    return { space: 'ground', p: [sg * 0.34, 0, 0.07], yaw: sg * 12, pole: [sg * 0.4, 0.1, 1] };
+  }
+
+  _bikeTween(values, ms, ease) {
+    const B = this._bike;
+    for (const [k, to] of Object.entries(values)) B.tweens[k] = { from: B.vals[k], to, t0: this._clock, dur: Math.max(0.001, ms / 1000), ease: easeFn(ease) };
+  }
+
+  _holdTo(kind, side, spec, ms, { ease = 'inOut', arc = null } = {}) {
+    const h = this._bike[kind][side];
+    const done = h.dur <= 0 || this._clock >= h.t0 + h.dur;
+    // A move that interrupts another starts from wherever the limb is now.
+    const from = done ? h.to : { frozen: this._toGround(this._evalHold(kind, side)) };
+    this._bike[kind][side] = { from, to: spec, t0: this._clock, dur: Math.max(0.001, ms / 1000), ease: easeFn(ease), arc };
+  }
+
+  /** Suspension, engine, wheels, tweens. Runs before the skeleton so constraints see this frame's bike. */
+  _updateBike(dt) {
+    const B = this._bike;
+    if (!B) return;
+    const O = this._bikeObj;
+    const now = this._clock;
+    for (const [k, t] of Object.entries(B.tweens)) {
+      const u = clamp((now - t.t0) / t.dur, 0, 1);
+      B.vals[k] = t.from + (t.to - t.from) * t.ease(u);
+      if (u >= 1) delete B.tweens[k];
+    }
+    B.wave = B.bye ? smooth((now - B.bye.from) / 0.2) * (1 - smooth((now - B.bye.to) / 0.16)) : 0;
+    // ---- motion along the ride
+    const mpp = (1 / this._k) * ((this._camD - BIKE_Z) / this._camD); // metres per screen px in the bike's plane
+    let v = 0;
+    const R = B.ride;
+    if (R) {
+      const u = clamp((now - R.t0) / R.dur, 0, 1);
+      const s = rideShape(u, R.a, R.b);
+      const before = this._x;
+      this._x = lerp(R.x0, R.x1, s.d);
+      const step = Math.abs(this._x - before) * mpp;
+      B.spin += step;
+      B.spinRear += step;
+      v = s.v * (Math.abs(R.x1 - R.x0) * mpp) / R.dur;
+      B.glance = R.a ? 0 : smooth((u - 0.12) / 0.14) * (1 - smooth((u - 0.42) / 0.14));
+      if (R.b && u > 1 - R.b && !R.braked) {
+        R.braked = true;
+        this._bikeEvent('brake');
+      }
+      const t = now - R.t0;
+      const N = B.near > 0 ? 'L' : 'R';
+      const X = B.near > 0 ? 'R' : 'L';
+      B.slip = 0;
+      if (R.b) {
+        // The rear tyre breaks away as the brakes bite, then grips again.
+        const w = (u - (1 - R.b)) / R.b;
+        const left = R.t0 + R.dur - now;
+        B.slip = w > 0 ? -0.75 * smooth(w / 0.12) * (1 - smooth((w - 0.6) / 0.3)) : 0;
+        // Boots come off the pegs, skim the road and take the weight as the bike comes to rest.
+        const skim = (side) => ({ ...this._groundSpot(side), p: [(side === 'L' ? 1 : -1) * 0.34, 0.035, 0.13], psi: -7 });
+        if (left < 0.62 && !R.down1) { R.down1 = true; this._holdTo('foot', N, skim(N), 340, { arc: [B.near * 0.05, 0.02, 0], ease: 'inOutSine' }); }
+        if (left < 0.5 && !R.down2) { R.down2 = true; this._holdTo('foot', X, skim(X), 340, { arc: [-B.near * 0.05, 0.02, 0], ease: 'inOutSine' }); }
+        if (left < 0.12 && !R.plant1) { R.plant1 = true; this._holdTo('foot', N, this._groundSpot(N), 170); }
+        if (left < 0.04 && !R.plant2) { R.plant2 = true; this._holdTo('foot', X, this._groundSpot(X), 190); }
+      }
+      if (R.a) {
+        const spin = R.gentle ? 0 : smooth(t / 0.05) * (1 - smooth((t - 0.4) / 0.5));
+        B.spinRear += spin * 2.6 * dt;
+        B.slip = spin;
+        B.tuck = R.gentle ? 0 : 6 * smooth((t - 0.75) / 0.8);
+        const up = R.gentle ? 0.75 : R.wheelie ? 0.32 : 0.5;
+        const hump = (a, b, c, d) => smooth((t - a) / (b - a)) * (1 - smooth((t - c) / (d - c)));
+        if (R.wheelie) {
+          // the front wheel comes up around the rear contact patch, hangs there, and is set down on its fork
+          const k = Math.min(1, R.dur / 3.2);
+          B.lift = 16 * hump(0.42 * k, 0.95 * k, 1.5 * k, 1.88 * k) * (1 + 0.05 * Math.sin(t * 7));
+          if (t > 1.84 * k && !R.landed) { R.landed = true; B.pitch.vel += 17; }
+        }
+        if (t > up && !R.up1) { R.up1 = true; this._holdTo('foot', X, { board: true }, 430, { arc: [-B.near * 0.05, 0.05, -0.02] }); }
+        if (t > up + 0.2 && !R.up2) { R.up2 = true; this._holdTo('foot', N, { board: true }, 430, { arc: [B.near * 0.05, 0.05, -0.02] }); }
+      } else if (B.slip < 0) B.spinRear += B.slip * step;
+      if (B.slip && !R.skid) {
+        R.skid = true;
+        this._bikeEvent(R.b ? 'chirp' : 'launch');
+      }
+      this._writeEl();
+      if (u >= 1) {
+        B.ride = null;
+        B.slip = 0;
+        if (R.b) this._bikeEvent('stop');
+        R.resolve(true);
+      }
+    }
+    if (!B.ride) {
+      for (const k of ['wave', 'lift', 'glance']) B[k] *= Math.exp(-dt * 7);
+    }
+    if (dt > 0) {
+      B.brake += ((R?.b && now > R.t0 + R.dur * (1 - R.b) ? 1 : 0) - B.brake) * (1 - Math.exp(-dt / (R ? 0.05 : 0.2)));
+      if (R && !R.a && !R.rolling) B.v = v; // already at speed when the shot begins
+      if (R) R.rolling = true;
+      const a = clamp((v - B.v) / dt, -9, 9);
+      B.a += (a - B.a) * (1 - Math.exp(-dt / 0.045));
+      B.v = v;
+      // underdamped suspension: pitch (nose down > 0) and a settle bounce
+      const osc = (s, target, hz, zeta) => {
+        const n = Math.max(1, Math.ceil(dt * 240));
+        const h = dt / n;
+        const w = TAU * hz;
+        for (let i = 0; i < n; i++) {
+          s.vel += (-w * w * (s.v - target) - 2 * zeta * w * s.vel) * h;
+          s.v += s.vel * h;
+        }
+      };
+      osc(B.pitch, clamp(-B.a * 0.42, -2, 2.6), 1.9, 0.4);
+      osc(B.drop, -0.0016 * Math.abs(B.a) - 0.006 * this._F.seatW, 2.6, 0.34);
+      osc(B.sway, clamp(-B.a * 1.2, -7, 7), 1.4, 0.7);
+      osc(B.rock, B.vals.throttle, 2.6, 0.35);
+      // engine: idle, pulls with speed and throttle, dies with the key
+      const want = B.engine ? clamp(0.15 + B.v * 0.085 + Math.max(0, B.a) * 0.085 + B.vals.throttle * 0.5 + Math.max(0, B.slip) * 0.25, 0.15, 1) : 0;
+      B.rpm += (want - B.rpm) * (1 - Math.exp(-dt / (B.engine ? 0.16 : 0.07)));
+      if (B.rpm < 0.004) B.rpm = 0;
+      B.crank += dt * (4.6 + 22 * B.rpm) * (B.rpm > 0.01 ? 1 : 0);
+      B.shake = twinShake(B.crank) * clamp(B.rpm / 0.15, 0, 1) * lerp(1, 0.25, clamp(B.v / 2, 0, 1));
+      if (now < B.starter) B.shake = 0.35 * Math.sin((B.starter - now) * TAU * 9); // three compression strokes
+      if (Math.abs(B.rpm - B.sentRpm) > 0.004 && B.engine) {
+        B.sentRpm = B.rpm;
+        this._bikeEvent('rpm', { rpm: B.rpm });
+      }
+      B.rumble += dt * B.v;
+      B.glow += ((B.engine ? 1 : 0) - B.glow) * (1 - Math.exp(-dt / 0.12));
+    }
+    // ---- pose the rig
+    const road = clamp(B.v / 3, 0, 1) * (0.0011 * Math.sin(B.rumble * 19) + 0.0008 * Math.sin(B.rumble * 31 + 1));
+    O.place.position.set(0, 0, BIKE_Z);
+    O.place.rotation.y = B.dir * 90 * D2R;
+    O.lean.rotation.z = (-B.vals.lean * B.tpl.leanDeg + B.rock.v * 1.1 + B.shake * 0.12) * D2R;
+    const axle = O.rest.wheel_rear.p;
+    const tip = -B.lift * D2R;
+    O.lean.rotation.x = tip;
+    O.lean.position.set(0, 0.008 * B.vals.lean + axle.y - (axle.y * Math.cos(tip) - axle.z * Math.sin(tip)), axle.z - (axle.y * Math.sin(tip) + axle.z * Math.cos(tip)));
+    const pitch = (B.pitch.v + B.shake * 0.11) * D2R;
+    const pivotZ = O.axle.z * 0.35;
+    O.sprung.rotation.x = pitch;
+    O.sprung.position.set(0, B.drop.v + B.shake * 0.0022 + road + 0.5 * (1 - Math.cos(pitch)), pivotZ - pivotZ * Math.cos(pitch));
+    O.sprung.position.y += pivotZ * Math.sin(pitch);
+    O.n.steer.quaternion.copy(O.rest.steer.q).multiply(_q1.setFromAxisAngle(_Y, B.vals.steer * D2R));
+    O.n.kickstand.quaternion.copy(O.rest.kickstand.q).multiply(_q1.setFromAxisAngle(_X, B.vals.stand * B.tpl.deployDeg * D2R));
+    O.n.wheel_rear.quaternion.copy(O.rest.wheel_rear.q).multiply(_q1.setFromAxisAngle(_X, (B.spinRear / B.tpl.wheelR[1]) % TAU));
+    O.n.wheel_front.quaternion.copy(O.rest.wheel_front.q).multiply(_q1.setFromAxisAngle(_X, (B.spin / B.tpl.wheelR[0]) % TAU));
+    // the tyre stays on the road while the fork moves: undo the suspension at the front axle
+    O.sprung.updateMatrix();
+    const shift = _v1.copy(O.axle).applyMatrix4(O.sprung.matrix).sub(O.axle).negate();
+    shift.applyQuaternion(_q1.copy(O.sprung.quaternion).multiply(O.n.steer.quaternion).invert());
+    O.n.wheel_front.position.copy(O.rest.wheel_front.p).add(shift);
+    O.place.updateMatrixWorld(true);
+    this._rx = B.vals.rootX;
+    this._rz = B.vals.rootZ;
+    this._updateBikeFx(dt);
+  }
+
+  /*
+   * Goodbye from the saddle, before pulling off: the left hand, never the throttle hand. It goes up well clear of the helmet, in
+   * front of it on the viewer's side or above it when it is the far one, palm to the viewer, and swings wide with the hand
+   * trailing the forearm.
+   */
+  _waveBye(sad, secs) {
+    const B = this._bike;
+    const near = B.near > 0;
+    B.bye = { from: this._clock, to: this._clock + secs };
+    const t0 = this._clock + 0.22;
+    const live = () => {
+      const s = this._clock - t0;
+      const hz = sad ? 0.95 : 1.95 + 0.12 * Math.sin(s * 1.7);
+      const amp = (sad ? 0.5 : 1) * smooth(s / 0.3) * (1 + 0.14 * Math.sin(s * 2.9 + 1));
+      const swing = amp * Math.sin(s * TAU * hz);
+      const trail = amp * Math.sin(s * TAU * hz - 0.75);
+      // from the shoulder, in arm lengths, so the elbow stays bent on every build
+      const [x, y, z] = near ? (sad ? [0.42, 0.12, 0.5] : [0.28, 0.38, 0.82]) : sad ? [0.2, 0.45, 0.52] : [0.02, 0.72, 0.6];
+      const arm = this._rest.armL;
+      const at = this._P[arm.a];
+      const l = arm.l1 + arm.l2;
+      const tilt = (swing * 17 + trail * 22 + (sad ? 0 : 9)) * D2R; // leaning out, away from the helmet
+      const palm = new T.Vector3(near ? 0.88 : -0.9, 0.06, 0.42).normalize();
+      const fingers = new T.Vector3(near ? 0.08 : -0.04, Math.cos(tilt), Math.sin(tilt));
+      return { model: true, p: [at.x + x * l, at.y + y * l - 0.018 * swing * swing, at.z + z * l + 0.1 * swing], palm: palm.toArray(), axis: palm.clone().cross(fingers).toArray() };
+    };
+    this._holdTo('hand', 'L', { live }, sad ? 620 : 440, { arc: [near ? 0.06 : 0.02, 0, near ? 0.02 : 0.05], ease: 'inOutSine' });
+  }
+
+  // Smoke from a point on the bike (world metres); speeds in m/s, sizes in m, vx along the ride direction.
+  _smokeFrom(point, { vx = 0, vy = 0, size = 0.08, grow = 0.3, spread = 0.03, ...o }) {
+    const px = this._k * (this._camD / (this._camD - BIKE_Z));
+    const p = point.project(this._camera);
+    this._smoke ||= createSmoke(this.host);
+    this._smokeOn = true;
+    this._smoke.emit({
+      ...o,
+      x: this._x - this._padSide + ((p.x + 1) / 2) * this._cw,
+      y: this._hostH - (this._elTop() - this._padTop + ((1 - p.y) / 2) * this._ch),
+      vx: vx * this._bike.dir * px, vy: vy * px, size: size * px, grow: grow * px, spread: spread * px,
+    });
+  }
+
+  // One pulse out of a muffler; strength 0..1 from a lazy idle beat to the cough of a cold start. The mufflers are on the
+  // right: seen from the left the smoke is blown clear of the rear wheel, so it still reads.
+  _puff(name, strength, n = 1) {
+    const node = this._bikeObj.n[name];
+    if (!node) return;
+    const hidden = this._bike.dir < 0 ? Math.max(0, node.position.z - this._bike.tpl.tailZ) : 0;
+    this._smokeFrom(node.getWorldPosition(new T.Vector3()), {
+      n, vx: -lerp(0.9, 2.7, strength) - hidden * 1.7 + this._bike.v * 0.25, vy: lerp(0.06, 0.16, strength), size: lerp(0.045, 0.08, strength), grow: lerp(0.19, 0.4, strength),
+      spread: 0.015, life: lerp(1.2, 2.3, strength), alpha: lerp(0.6, 0.64, strength), front: this._bike.dir > 0 ? 0.5 : 0, tint: 'exhaust',
+    });
+  }
+
+  // Pulses follow the crank, so they come in the same uneven beat as the sound and the shake.
+  _exhaust(dt) {
+    const B = this._bike;
+    if (B.engine) {
+      const load = clamp(Math.max(0, B.a) * 0.2 + B.vals.throttle, 0, 1);
+      if (B.v > 1.2 && load < 0.1) {
+        B.smokeT -= dt;
+        if (B.smokeT <= 0) { // rolling: a thin haze
+          B.smokeT = 0.05;
+          const at = this._bikeObj.n[`exhaust_${1 + (B.pulseN++ % 2)}`];
+          if (at) this._smokeFrom(at.getWorldPosition(new T.Vector3()), { vx: -0.3, vy: 0.06, size: 0.04, grow: 0.22, life: 1.1, alpha: 0.13, front: 0, tint: 'exhaust' });
+        }
+        B.pulse = B.crank;
+      } else if (B.crank >= B.pulse) {
+        const odd = B.pulseN++ % 2;
+        B.pulse = B.crank + lerp(odd ? 1.2 : 1.9, 0.7, load);
+        this._puff(odd ? 'exhaust_2' : 'exhaust_1', load, load > 0.5 ? 2 : 1);
+      }
+      B.wisp = 2.2;
+    } else if (B.wisp > 0) { // the last of it curls up from the tip
+      B.wisp -= dt;
+      B.smokeT -= dt;
+      const { exhaust_1: a, exhaust_2: b } = this._bikeObj.n;
+      const at = a && b ? (a.position.z < b.position.z ? a : b) : a || b;
+      if (B.smokeT <= 0 && at) {
+        B.smokeT = 0.06;
+        const p = at.getWorldPosition(new T.Vector3());
+        p.x -= this._bike.dir * 0.02;
+        this._smokeFrom(p, { vx: -0.5, vy: 0.75, size: 0.022, grow: 0.1, spread: 0.008, life: 2.2, alpha: 0.75 * smooth(B.wisp / 1.2), front: this._bike.dir > 0 ? 0.5 : 0, tint: 'exhaust' });
+      }
+    }
+  }
+
+  _tyreSmoke(dt) {
+    const B = this._bike;
+    B.tyreT -= dt;
+    if (B.tyreT > 0 || Math.abs(B.slip) < 0.08) return;
+    B.tyreT = 0.02;
+    const braking = B.slip < 0;
+    const k = Math.min(1, Math.abs(B.slip) * (braking ? 1.2 : 1));
+    const at = this._bikeObj.n.wheel_rear.getWorldPosition(new T.Vector3());
+    at.y = 0.03;
+    at.x -= this._bike.dir * (braking ? 0.02 : 0.16);
+    this._smokeFrom(at, braking
+      ? { n: 1, vx: Math.max(1.6, B.v * 1.15), vy: 0.16, size: 0.1, grow: 0.5, spread: 0.04, life: 2.3, alpha: 0.62 * k, front: 0.28 }
+      : { n: 2, vx: -1.5, vy: 0.26, size: 0.1, grow: 0.58, spread: 0.06, life: 2.8, alpha: 0.6 * k, front: 0.22 });
+  }
+
+  _updateBikeFx(dt) {
+    const B = this._bike;
+    const fx = this._bikeFx;
+    if (dt > 0) this._exhaust(dt);
+    if (dt > 0) this._tyreSmoke(dt);
+    if (fx.beam) {
+      const lamp = this._bikeObj.lamp.clone().applyQuaternion(this._bikeObj.n.steer.quaternion).add(this._bikeObj.n.steer.position);
+      fx.beam.position.copy(lamp).add(_v1.set(0, -0.055, 0.5));
+      fx.beam.rotation.set(0, -Math.PI / 2, 0);
+      fx.beam.rotateZ(-0.1);
+      fx.beam.material.opacity = 0.34 * B.glow * (1 + 0.05 * B.shake);
+    }
+    fx.glow.material.opacity = 0.5 * B.glow;
+    fx.glow.scale.setScalar(0.42 + 0.02 * B.shake);
+    for (const m of this._bikeObj.materials) {
+      if (!m.emissive) continue;
+      if (/headlight/i.test(m.name)) m.emissiveIntensity = 0.08 + 1.4 * B.glow;
+      else if (/taillight/i.test(m.name)) m.emissiveIntensity = 0.06 + 0.7 * B.glow + 3 * B.brake * B.glow;
+    }
+    fx.shadows[1].material.opacity = 0.6 * (1 - clamp(B.lift / 8, 0, 1));
+  }
+
+  // A ride-space frame in the buddy's model space. 'bike' moves with the suspension, 'ground' is the spot the bike stands on.
+  _bikeFrame(space) {
+    const f = (this._frames ||= {});
+    const e = (f[space] ||= { m: new T.Matrix4(), q: new T.Quaternion(), at: -1 });
+    if (e.at === this._frameN) return e;
+    const O = this._bikeObj;
+    e.m.copy(this._rootInv).multiply((space === 'ground' ? O.place : O.sprung).matrixWorld);
+    e.q.setFromRotationMatrix(e.m);
+    e.at = this._frameN;
+    return e;
+  }
+
+  _toGround(h) {
+    const f = this._bikeFrame('ground');
+    const inv = f.q.clone().invert();
+    return { face: h.face || 0, p: h.p.clone().applyMatrix4(f.m.clone().invert()), q: inv.clone().multiply(h.q), pole: h.pole?.clone().applyQuaternion(inv) };
+  }
+
+  // hand spec → { p: wrist, q: hand delta }; foot spec → { p: ankle, q: foot delta, pole }. All in model space.
+  _evalSpecHold(kind, side, spec) {
+    const sg = side === 'L' ? 1 : -1;
+    const rest = this._rest;
+    if (spec.frozen) {
+      const f = this._bikeFrame('ground');
+      const z = spec.frozen;
+      return { face: z.face, p: z.p.clone().applyMatrix4(f.m), q: f.q.clone().multiply(z.q), pole: z.pole?.clone().applyQuaternion(f.q) };
+    }
+    if (spec.path) return spec.path(this._holdT ?? 1);
+    if (kind === 'foot') {
+      const board = !!spec.board;
+      const f = this._bikeFrame(board ? 'bike' : spec.space || 'ground');
+      const p = board
+        ? new T.Vector3().setFromMatrixPosition(this._bikeObj.n[`board_${side.toLowerCase()}`].matrixWorld).applyMatrix4(this._rootInv)
+        : new T.Vector3().fromArray(spec.p).applyMatrix4(f.m);
+      const q = f.q.clone().multiply(eulerQ(_q1, spec.psi || 0, spec.yaw ?? sg * 5, spec.roll || 0));
+      // pegs carry the arch of the boot; ground spots are given under the ankle
+      const off = new T.Vector3(0, rest.ankleY, board ? -rest.ballOff.z * ARCH : 0);
+      p.add(off.applyQuaternion(q));
+      const pole = new T.Vector3().fromArray(spec.pole || [sg * 0.12, 0.6, 1]).applyQuaternion(f.q);
+      return { p, q, pole };
+    }
+    if (spec.live) spec = spec.live();
+    const hand = rest[`hand${side}`];
+    const target = new T.Vector3();
+    const axis = new T.Vector3();
+    const palm = new T.Vector3();
+    let depth = 0;
+    let reach = -0.02; // the palm's centre, below the knuckles
+    if (spec.grip) {
+      const n = this._bikeObj.n[`grip_${side.toLowerCase()}`];
+      const m = _m1.copy(this._rootInv).multiply(n.matrixWorld);
+      target.setFromMatrixPosition(m);
+      axis.setFromMatrixColumn(m, 0).normalize().negate(); // thumbs point inboard
+      palm.set(0, -0.96, 0.28);
+      if (side === 'R') palm.applyAxisAngle(_X, -26 * D2R * this._bike.vals.throttle); // right wrist drops: more gas
+      palm.applyQuaternion(this._bikeFrame('bike').q);
+      depth = BAR_R;
+    } else if (spec.helmet) {
+      // a palm on the lower cheek; the fingers point the way the arm comes in, and up
+      const h = this._bikeObj.helmet;
+      this._helmetGrip(side, target, palm);
+      palm.applyQuaternion(h.quaternion);
+      target.multiply(this._helmetScale).applyQuaternion(h.quaternion).add(h.position).addScaledVector(palm, -(spec.off || 0));
+      const f = target.clone().sub(this._P[rest[`arm${side}`].a]);
+      f.y = Math.max(f.y, -0.1 * f.length());
+      f.normalize().add(_v5.set(0, 0.6, 0));
+      // on his own cheeks they lie up and back, wrists in front of the chin
+      f.normalize().lerp(_v5.set(0, 0.5, -0.87).applyQuaternion(h.quaternion), 1 - smooth((this._bike.vals.helmet - 0.2) / 0.4));
+      axis.crossVectors(palm, f).multiplyScalar(sg).normalize();
+    } else if (spec.visor) {
+      // fingertips under the visor's lower edge, palm to the face, following it up and down
+      const h = this._bikeObj.helmet;
+      const v = this._bikeObj.visor;
+      target.copy(this._bike.tpl.helmet.tab).applyQuaternion(v.quaternion).add(v.position).multiply(this._helmetScale).applyQuaternion(h.quaternion).add(h.position);
+      axis.set(0.5, 0.85, 0.1).applyQuaternion(h.quaternion).normalize();
+      palm.set(0.1, 0.1, -1).applyQuaternion(h.quaternion);
+      reach = 0.062;
+    } else {
+      // a palm resting on something fixed to the bike
+      target.fromArray(spec.p);
+      axis.fromArray(spec.axis || [-sg, 0, 0]).normalize();
+      palm.fromArray(spec.palm || [0, -1, 0]);
+      if (!spec.model) {
+        const f = this._bikeFrame(spec.space || 'bike');
+        target.applyMatrix4(f.m);
+        axis.applyQuaternion(f.q);
+        palm.applyQuaternion(f.q);
+      }
+    }
+    palm.addScaledVector(axis, -palm.dot(axis)).normalize();
+    const a0 = hand.lateral.clone().applyQuaternion(hand.W0);
+    const b0 = new T.Vector3(0, 0, 1).applyQuaternion(hand.W0);
+    b0.addScaledVector(a0, -b0.dot(a0)).normalize();
+    const q = frameRot(new T.Quaternion(), a0, b0, axis, palm);
+    const c = new T.Vector3(hand.cx, hand.knY + reach, hand.palmZ + depth).applyQuaternion(hand.W0).applyQuaternion(q);
+    return { p: target.sub(c), q, face: spec.helmet || spec.visor ? 1 : 0 };
+  }
+
+  // Where a palm lies on the helmet (its own frame) and which way it presses. While the helmet is turned toward the viewer it
+  // slips round between the hands, which stay on the rider's left and right.
+  _helmetGrip(side, point, palm = null) {
+    const { grip, box } = this._bike.tpl.helmet;
+    const g = grip[side];
+    const w = this._bike.near * HELMET_TURN * 0.7 * smooth((this._bike.vals.helmet - 0.55) / 0.33) * D2R;
+    const depth = (box.max.z - box.min.z) * 0.46;
+    const sg = Math.sign(g.x);
+    palm?.set(-sg * Math.cos(w) * depth, 0.3 * depth, -sg * Math.sin(w) * Math.abs(g.x)).normalize();
+    return point.set(g.x * Math.cos(w), g.y, g.z + sg * depth * Math.sin(w));
+  }
+
+  _evalHold(kind, side) {
+    const h = this._bike[kind][side];
+    if (!h || !h.to) return null;
+    const t = h.dur > 0 ? clamp((this._clock - h.t0) / h.dur, 0, 1) : 1;
+    this._holdT = t;
+    const to = this._evalSpecHold(kind, side, h.to);
+    if (!h.from || t >= 1 || h.to.path) return to;
+    this._holdT = 1;
+    const from = this._evalSpecHold(kind, side, h.from);
+    const e = h.ease(t);
+    const out = { p: from.p.clone().lerp(to.p, e), q: from.q.clone().slerp(to.q, e), face: lerp(from.face || 0, to.face || 0, e) };
+    if (h.arc) out.p.add(new T.Vector3().fromArray(h.arc).multiplyScalar(Math.sin(Math.PI * e)).applyQuaternion(this._bikeFrame('ground').q));
+    if (to.pole) out.pole = from.pole.clone().lerp(to.pole, e);
+    return out;
+  }
+
+  /*
+   * Helmet pose in model space along its way from the head (0) to the tank (1): straight off along the skull until the chin
+   * bar clears the nose and the opening the crown, held before the chest, over the tank, then down onto its base.
+   */
+  _updateHelmet() {
+    const O = this._bikeObj;
+    const H = this._bike.tpl.helmet;
+    if (!H) return;
+    const V = this._bike;
+    const k = V.vals.helmet;
+    O.visor.quaternion.copy(O.visorQ).multiply(_q1.setFromAxisAngle(_X, H.openDeg * D2R * V.vals.visor));
+    for (const h of this._hair) h.uniforms.nbUnder.value = k < HELMET_OFF ? 1 : 0;
+    const at = O.helmet.position;
+    const q = O.helmet.quaternion;
+    const ears = new T.Vector3().copy(this._anchorsM.ear_l).add(this._anchorsM.ear_r).multiplyScalar(0.5);
+    const hq = this._A[B.head];
+    if (k < 1) V.landed = 0;
+    if (k <= 0) {
+      at.copy(ears);
+      q.copy(hq);
+      return;
+    }
+    // standing on the tank, turned to the viewer, rocking once as it is let down
+    const restM = new T.Matrix4().copy(this._rootInv).multiply(O.n.helmet_rest.matrixWorld);
+    const foot = new T.Vector3().setFromMatrixPosition(restM);
+    const restQ = new T.Quaternion().setFromRotationMatrix(restM);
+    const n = _Y.clone().applyQuaternion(restQ);
+    const stand = O.stands[V.dir];
+    const rest = stand.p.clone().applyQuaternion(restQ).add(foot);
+    restQ.multiply(stand.q);
+    if (k >= 1) {
+      const t = this._clock - (V.landed ||= this._clock);
+      const rock = new T.Quaternion().setFromAxisAngle(_v1.set(1, 0, 0).applyQuaternion(restQ), 0.022 * Math.exp(-t * 9) * Math.sin(t * 25));
+      q.copy(rock).multiply(restQ);
+      at.copy(rest).sub(foot).applyQuaternion(rock).add(foot);
+      return;
+    }
+    const off = (d) => new T.Vector3(0, d * 0.27, 0.012 * smooth(d / 0.3) + 0.016 * d).applyQuaternion(hq).add(ears);
+    const hold = ears.clone().add(_v1.set(0, -0.23, 0.28));
+    const pts = [ears, off(1 / 3), off(2 / 3), off(1), hold, hold.clone().lerp(rest, 0.16), rest.clone().addScaledVector(n, 0.085), rest];
+    catmull(pts, [0, HELMET_OFF / 3, (HELMET_OFF * 2) / 3, HELMET_OFF, 0.62, 0.7, 0.88, 1], k, at);
+    q.copy(hq).slerp(restQ, smooth((k - HELMET_OFF) / 0.48));
+    // chin first off the face, and the back of the base touches the tank first
+    const bump = (a, b) => (k > a && k < b ? Math.sin((Math.PI * (k - a)) / (b - a)) ** 2 : 0);
+    q.multiply(_q1.setFromAxisAngle(_X, -(8 * bump(0, HELMET_OFF) + 7 * bump(0.7, 1)) * D2R));
+  }
+
+  // Where the rear axle is on screen (px), to prove that a parked bike stays put.
+  _bikeScreen() {
+    const p = this._bikeObj.n.wheel_rear.getWorldPosition(new T.Vector3()).project(this._camera);
+    return [+(this._x - this._padSide + ((p.x + 1) / 2) * this._cw).toFixed(2), +(this._elTop() - this._padTop + ((1 - p.y) / 2) * this._ch).toFixed(2)];
+  }
+
+  // How far each hand and sole really is from what it should be touching (mm), measured on the rendered bones.
+  _contactErrors() {
+    const out = {};
+    const held = { hand: 'hw', foot: 'fw' };
+    for (const [kind, ch] of Object.entries(held)) for (const side of ['L', 'R']) {
+      const h = this._bike[kind][side];
+      const on = h && h.to && (h.to.grip || h.to.board || (h.to.helmet && !h.to.off)) && this._clock >= h.t0 + h.dur && this._F[ch + side] > 0.995;
+      if (!on) { out[kind + side] = null; continue; }
+      const w = new T.Vector3();
+      if (kind === 'hand') {
+        const hand = this._rest[`hand${side}`];
+        w.set(hand.cx, hand.knY - 0.02, hand.palmZ + (h.to.grip ? BAR_R : 0)).multiplyScalar(1 / hand.scale);
+        this._bones[side === 'L' ? B.handL : B.handR].localToWorld(w);
+        if (h.to.helmet) {
+          out[kind + side] = +(w.distanceTo(this._bikeObj.helmet.localToWorld(this._helmetGrip(side, new T.Vector3()))) * 1000).toFixed(2);
+          continue;
+        }
+      } else {
+        const name = side === 'L' ? B.footL : B.footR;
+        const bone = this._bones[name];
+        const q = bone.getWorldQuaternion(new T.Quaternion()).multiply(this._rest.bones[name].q.clone().invert());
+        w.set(0, -this._rest.ankleY, this._rest.ballOff.z * ARCH).applyQuaternion(q).add(bone.getWorldPosition(new T.Vector3()));
+      }
+      const node = this._bikeObj.n[`${kind === 'hand' ? 'grip' : 'board'}_${side.toLowerCase()}`];
+      out[kind + side] = +(w.distanceTo(node.getWorldPosition(new T.Vector3())) * 1000).toFixed(2);
+    }
+    return out;
   }
 
   // ---------------------------------------------------------------------------------------------- skeleton solve
@@ -1638,11 +2311,23 @@ class Avatar3D {
 
     // root: facing yaw + vertical hop offset
     this._root.rotation.y = this._yaw.v * D2R;
-    this._root.position.y = F.rootY;
+    this._root.position.set(this._rx, F.rootY, this._rz);
+    this._root.updateWorldMatrix(false, false);
+    this._rootInv.copy(this._root.matrixWorld).invert();
+    this._frames = null;
 
     // hips
     eulerQ(A[B.hips], F.hipPitch, F.hipYaw, F.hipRoll);
     P[B.hips].copy(R[B.hips].p).add(_v1.set(F.hipX, F.hipY, F.hipZ));
+    if (this._bike && F.seatW > 0.0005) {
+      // sit: hip joints a little above the saddle, pelvis rolled back and tilting with the bike
+      const w = F.seatW > 0.998 ? 1 : F.seatW;
+      const f = this._bikeFrame('bike');
+      const seat = new T.Vector3(F.hipX, SEAT_UP + R[B.hips].p.y - rest.hipJointY + F.hipY, SEAT_BACK + F.hipZ).applyQuaternion(f.q)
+        .add(_v1.setFromMatrixPosition(this._bikeObj.n.seat.matrixWorld).applyMatrix4(this._rootInv));
+      P[B.hips].lerp(seat, w);
+      A[B.hips].premultiply(_q2.copy(_ID).slerp(_q3.copy(f.q).multiply(eulerQ(_q1, -7, 0, 0)), w));
+    }
 
     // spine chain (distributed), chest extras on Spine2
     const sp = [[B.spine, 0.3], [B.spine1, 0.35], [B.spine2, 0.35]];
@@ -1662,6 +2347,8 @@ class Avatar3D {
       const a = this._anchorsM[name];
       a.fromArray(pt).sub(R[bone].p).applyQuaternion(A[bone]).add(P[bone]);
     }
+
+    if (this._bike) this._updateHelmet();
 
     // arms
     this._solveArm('L');
@@ -1687,9 +2374,11 @@ class Avatar3D {
       } else {
         _q1.copy(this._W[r.parent]).invert().multiply(this._W[n]);
         if (dt > 0 && [B.armL, B.foreL, B.handL, B.armR, B.foreR, B.handR].includes(n)) {
-          // A final joint-speed limit handles IK singularities without visible arm snaps.
+          // A final joint-speed limit handles IK singularities without visible arm snaps; a held hand gets more of it.
           const angle = bone.quaternion.angleTo(_q1);
-          const alpha = Math.min(1 - Math.exp(-dt / 0.025), angle > 1e-6 ? 500 * D2R * dt / angle : 1);
+          const held = smooth((F[n.startsWith('Left') ? 'hwL' : 'hwR'] - 0.5) / 0.48); // a held hand must not lag its grip
+          const cap = (deg) => (angle > 1e-6 ? Math.min(1, (deg * D2R * dt) / angle) : 1);
+          const alpha = lerp(Math.min(1 - Math.exp(-dt / 0.025), cap(500)), cap(740), held);
           bone.quaternion.slerp(_q1, alpha).normalize();
         } else bone.quaternion.copy(_q1);
       }
@@ -1750,8 +2439,30 @@ class Avatar3D {
     const hx = side === 'L' ? F.hLx : F.hRx;
     const hy = side === 'L' ? F.hLy : F.hRy;
     const hz = side === 'L' ? F.hLz : F.hRz;
-    const t = _v1.set(hx, hy, hz).applyQuaternion(chestQ).add(s);
-    const pole = _v2.set(side === 'L' ? F.pLx : F.pRx, side === 'L' ? F.pLy : F.pRy, side === 'L' ? F.pLz : F.pRz).applyQuaternion(chestQ);
+    const t = _v1.set(hx, hy, hz);
+    const pole = _v2.set(side === 'L' ? F.pLx : F.pRx, side === 'L' ? F.pLy : F.pRy, side === 'L' ? F.pLz : F.pRz);
+    if (this._bike?.mode === 'riding') { // a free arm hangs plumb while the torso bends over the bike
+      const bend = -0.85 * Math.max(0, F.spinePitch + F.chestPitch + F.hipPitch - 8) * D2R;
+      t.applyAxisAngle(_X, bend);
+      pole.applyAxisAngle(_X, bend);
+    }
+    t.applyQuaternion(chestQ).add(s);
+    pole.applyQuaternion(chestQ);
+    const hold = this._bike && F[`hw${side}`] > 0.0005 ? this._evalHold('hand', side) : null;
+    if (hold) this._bike.take[side] = smooth((this._clock - (this._bike.hand[side].taken ?? -9)) / 0.5);
+    const hw = hold ? (F[`hw${side}`] > 0.998 ? 1 : F[`hw${side}`]) : 0;
+    if (hold) {
+      const sg = side === 'L' ? 1 : -1;
+      const raised = smooth((hold.p.y - s.y + 0.22) / 0.55);
+      t.lerp(hold.p, hw);
+      if (!this._bike.hand[side].to?.live) this._bike.over = Math.max(this._bike.over, (hold.p.distanceTo(s) - (limb.l1 + limb.l2) * 0.945) * hw);
+      // ease into full stretch: an elbow that locks straight snaps
+      const far = t.distanceTo(s) / (limb.l1 + limb.l2);
+      if (far > 0.95) t.sub(s).multiplyScalar((0.95 + 0.045 * (1 - Math.exp((0.95 - far) / 0.045))) / far).add(s);
+      // elbows hang low and back on the bars; with the hands at his own face they go out to the front, or they would flip
+      const face = raised * (hold.face || 0);
+      pole.normalize().lerp(_v3.set(sg * lerp(0.62, 1, raised), lerp(-1, -0.35, face), lerp(lerp(-0.45, -0.1, raised), 0.55, face)).normalize().applyQuaternion(chestQ), hw * this._bike.take[side]);
+    }
     const res = this._ik2(s, t, pole, limb);
     // upper arm + forearm
     frameRot(A[limb.a], limb.r1, limb.n1, res.d1, this._smoothHingeNormal(side + 'upper', res.d1, res.n));
@@ -1763,6 +2474,7 @@ class Avatar3D {
     const Ah = A[limb.c];
     Ah.copy(A[limb.b]);
     const f = _v3.copy(res.d2);
+    const follow = hold ? Ah.clone() : null;
     if (side === 'R' && this._propKind && !this._propMeta.empty) {
       this._wristSolve(Ah, A[limb.b], f, hand);
     } else if (side === 'R' && this._wristCorrection) {
@@ -1781,6 +2493,16 @@ class Avatar3D {
       // Ah is already solved, so its world palm orientation stays intentional; the local wrist
       // takes the compensating share. Keep the prop hand's calibrated grip unchanged.
       if (side === 'L' && wt) A[limb.b].premultiply(_q1.setFromAxisAngle(f, wt * 0.35 * D2R));
+    }
+    if (hold) {
+      // full hand orientation from the hold; half of the twist it needs is taken by the forearm
+      const turn = hold.q.clone().multiply(follow.clone().invert());
+      const twist = new T.Quaternion();
+      swingTwist(turn, _v3.copy(res.d2), twist, _q3);
+      // 2 sin cos = sin of the full twist: the share fades out toward 180 degrees, where its sign is ambiguous
+      const roll = 2 * twist.w * (twist.x * res.d2.x + twist.y * res.d2.y + twist.z * res.d2.z);
+      Ah.slerp(hold.q, hw);
+      A[limb.b].slerp(twist.setFromAxisAngle(res.d2, roll * 52 * D2R).multiply(follow), hw * this._bike.take[side]);
     }
     // palm centre anchor + spout (R)
     const palm = _v4.set(hand.cx, hand.knY - 0.02, hand.palmZ + 0.02).applyQuaternion(hand.W0).applyQuaternion(Ah).add(P[limb.c]);
@@ -1849,14 +2571,8 @@ class Avatar3D {
     const swing = _q3;
     swingTwist(Q, f, twist, swing);
     this._wristProbe = { twist: quatAngle(twist) / D2R, swing: quatAngle(swing) / D2R };
-    // limits: wrist swing 55°; overhead pronation is shared with the forearm.
-    limitQuat(twist, (this._propKind === 'umbrella' ? 150 : 95) * D2R);
-    if (this._propKind === 'umbrella') {
-      const shared = new T.Quaternion().copy(_ID).slerp(twist, 0.6);
-      Afore.premultiply(shared);
-      Ah.copy(Afore);
-      twist.multiply(shared.invert());
-    }
+    // limits: wrist swing 55°
+    limitQuat(twist, 95 * D2R);
     limitQuat(swing, 55 * D2R);
     Q.copy(swing).multiply(twist);
     if (w < 1) Q.slerp(_ID, 1 - w);
@@ -1893,8 +2609,7 @@ class Avatar3D {
     const tr = this._turn;
     // Do not let the trailing airborne spring drag a toe through the floor on landing.
     const altitude = Math.max(0, this._y - 12) / this._k + Math.max(0, F.rootY);
-    const canopyAir = this._propKind === 'umbrella';
-    const air = Math.min(this._air.v, canopyAir ? smooth(altitude / 0.6) : clamp(altitude / 0.09, 0, 1));
+    const air = Math.min(this._air.v, clamp(altitude / 0.09, 0, 1));
     const A = this._A;
     const P = this._P;
     const tmp = this._footTmp || (this._footTmp = { z: 0, y: 0, psi: 0 });
@@ -1930,10 +2645,16 @@ class Avatar3D {
         const kick = Math.sin(this._clock * 3.1 + (side === 'L' ? 0 : 2.2)) * 0.05;
         const hang = _v3.set(hip.x + sg * 0.01, hip.y - 0.8, hip.z + 0.05 + kick);
         ankle.lerp(hang, air);
-        psi = lerp(psi, canopyAir ? 18 : 32, air);
+        psi = lerp(psi, 32, air);
       }
       const pole = _v5.set(sg * 0.12, 0, 1).applyQuaternion(A[B.hips]);
-      const res = this._ik2(hip, ankle, pole, limb);
+      const hold = this._bike && F[`fw${side}`] > 0.0005 ? this._evalHold('foot', side) : null;
+      const fw = hold ? (F[`fw${side}`] > 0.998 ? 1 : F[`fw${side}`]) : 0;
+      if (hold) {
+        _v2.copy(ankle).lerp(hold.p, fw);
+        pole.set(sg * 0.12, 0, 1).applyQuaternion(A[B.hips]).lerp(hold.pole.normalize(), fw);
+      }
+      const res = this._ik2(hip, hold ? _v2 : ankle, pole, limb);
       frameRot(A[limb.a], limb.r1, limb.n1, res.d1, res.n);
       frameRot(A[limb.b], limb.r2, limb.n2, res.d2, res.n);
       P[limb.b].copy(res.e);
@@ -1943,7 +2664,8 @@ class Avatar3D {
       const toeN = side === 'L' ? B.toeL : B.toeR;
       const yawOut = sg * 7 * (1 - w);
       eulerQ(A[footN], psi, yawOut + F.hipYaw * 0.3 * (1 - w), 0);
-      const toeBend = psi > 0 ? -psi * 0.85 : 0;
+      if (hold) A[footN].slerp(hold.q, fw);
+      const toeBend = psi > 0 ? -psi * 0.85 * (1 - fw) : 0;
       this._chain(toeN, eulerQ(_q1, toeBend, 0, 0));
       this._footG[side].set(gx, gy, gz);
       this._footPitch[side] = psi;
@@ -1959,6 +2681,8 @@ class Avatar3D {
     const gw = side === 'R' ? clamp(F.gripR, 0, 1) : 0;
     const fw = clamp(side === 'L' ? F.fistL : F.fistR, 0, 1);
     const ow = clamp(side === 'L' ? F.openL : F.openR, 0, 1);
+    const bw = clamp(side === 'L' ? F.barL : F.barR, 0, 1);
+    const bye = side === 'L' && this._bike ? this._bike.wave : 0;
     const ang = [0, 0, 0, 0];
     const dq = this._dqF || (this._dqF = [new T.Quaternion(), new T.Quaternion(), new T.Quaternion()]);
     for (const ch of hand.chains) {
@@ -1971,7 +2695,8 @@ class Avatar3D {
         let v = lerp(r[i] ?? 0, g[i] ?? r[i] ?? 0, grip ? gw : 0);
         v = lerp(v, fi[i] ?? v, fw);
         v = lerp(v, o[i] ?? v, ow);
-        ang[i] = v;
+        v = lerp(v, o[i] ?? v, bye);
+        ang[i] = lerp(v, hand.bar[ch.finger][i] ?? v, bw);
       }
       chainDeltas(ch, ang, dq);
       for (let k = 0; k < 3; k++) {
@@ -1995,7 +2720,7 @@ class Avatar3D {
     sh.body.position.set(hipsW.x, 0.002, hipsW.z);
     const sc = 1 - 0.35 * (1 - fade);
     sh.body.scale.set(0.78 * sc, 0.5 * sc, 1);
-    sh.body.material.opacity = 0.4 * fade;
+    sh.body.material.opacity = 0.4 * fade * (1 - 0.8 * this._F.seatW);
     for (const side of ['L', 'R']) {
       const fn = side === 'L' ? B.footL : B.footR;
       const pw = _v2.copy(this._P[fn]).applyMatrix4(root.matrixWorld);
@@ -2191,8 +2916,102 @@ class Avatar3D {
       drain(amount = 0.08) {
         self._liquid.target = clamp(self._liquid.target - amount, 0.12, 1);
       },
-      reserveThrowFrame: () => self._reserveThrowFrame(),
-      tossUmbrella: dir => self._tossUmbrella(dir),
+      // ---- bike choreography (see _seatOnBike)
+      bike: () => self._bike,
+      hold(kind, side, spec, ms = 0, o) {
+        guard();
+        if (self._bike) self._holdTo(kind, side, spec, ms, o);
+        return ctx.wait(ms);
+      },
+      // moves a foot through ground-frame waypoints { t, p, psi, yaw, pole }
+      // a free hand leaves from where it is right now and closes on its target
+      grab(side, spec, ms, o = {}) {
+        guard();
+        const b = self._bike;
+        if (!b) return ctx.wait(ms);
+        const w = self._rest[side === 'L' ? 'armL' : 'armR'].c;
+        b.hand[side] = { from: null, to: { frozen: self._toGround({ p: self._P[w], q: self._A[w] }) }, t0: 0, dur: 0, ease: EASE3D.inOut, arc: null };
+        Object.assign(self._S[`hw${side}`], { v: 1, vel: 0 });
+        ctx.to({ [`hw${side}`]: 1 }, 0);
+        self._holdTo('hand', side, spec, ms, o);
+        b.hand[side].taken = self._clock;
+        return ctx.wait(ms);
+      },
+      swing(side, pts, ms, ease) {
+        const e = easeFn(ease);
+        const times = pts.map((w) => w.t);
+        const track = (key, size) => pts.map((w) => new T.Vector3().fromArray(size ? [w[key[0]], w[key[1]], 0] : w[key]));
+        const pos = track('p');
+        const ang = track(['psi', 'yaw'], 2);
+        const pole = track('pole');
+        const path = (t) => {
+          const u = e(t);
+          const a = catmull(ang, times, u, new T.Vector3());
+          return self._evalSpecHold('foot', side, { p: catmull(pos, times, u, new T.Vector3()).toArray(), psi: a.x, yaw: a.y, pole: catmull(pole, times, u, new T.Vector3()).toArray() });
+        };
+        return ctx.hold('foot', side, { path }, ms);
+      },
+      drive(values, ms, ease = 'inOut') {
+        guard();
+        if (self._bike) self._bikeTween(values, ms, ease);
+        return ctx.wait(ms);
+      },
+      engine(on) {
+        guard();
+        const b = self._bike;
+        if (!b || b.engine === on) return;
+        if (!on) {
+          b.engine = false;
+          b.pitch.vel += 7; // the twin jerks the frame when it dies and when it catches
+          self._bikeEvent('cut');
+          return;
+        }
+        b.starter = self._clock + CRANK_MS / 1000;
+        self._bikeEvent('start', { crank: true });
+        ctx.wait(CRANK_MS).then(() => {
+          if (self._bike !== b) return;
+          b.engine = true;
+          b.pitch.vel -= 9;
+          b.a = 4;
+          for (const e of ['exhaust_1', 'exhaust_2']) self._puff(e, 1, 6);
+        }, () => {});
+      },
+      blip() {
+        self._bikeEvent('blip');
+        return ctx.drive({ throttle: 1 }, 110, 'out').then(() => ctx.drive({ throttle: 0 }, 190, 'inOut'));
+      },
+      waveBye(sad, secs) {
+        guard();
+        if (self._bike) self._waveBye(sad, secs);
+        return ctx.wait(secs * 1000);
+      },
+      mode(m) { if (self._bike) self._bike.mode = m; },
+      face(f) { self._facing = f; },
+      beside: () => self._besideBike(),
+      groundSpot: (side, leaning) => self._groundSpot(side, leaning),
+      // where a foot goes on the way from the saddle's side (0) to the waiting spot (1)
+      stepSpot(side, u) {
+        const b = self._bike;
+        const end = self._besideBike();
+        const sg = side === 'L' ? 1 : -1;
+        const yaw = -b.dir * 90 * u;
+        const x = lerp(-b.dir * 0.2, end.x, u);
+        const z = lerp(BIKE_Z + 0.47, end.z, u);
+        const a = (b.dir * 90 + yaw) * D2R; // body yaw in the world
+        const wx = x + Math.cos(a) * sg * 0.1 - Math.sin(a) * 0.008;
+        const wz = z - Math.sin(a) * sg * 0.1 - Math.cos(a) * 0.008;
+        return { p: [b.near * (wz - BIKE_Z), 0, b.dir * wx], yaw: yaw + sg * 7, pole: [Math.sin(yaw * D2R), 0, Math.cos(yaw * D2R)] };
+      },
+      // switches the base pose; `keep` pins channels to the given values until the action releases them
+      pose(name, ms, keep = {}) {
+        guard();
+        for (const [k, v] of Object.entries(keep)) {
+          const st = self._S[k];
+          st.act = { from: st.v, to: v, t0: self._clock, dur: 0.12, ease: EASE3D.inOut, release: false };
+          token.touched.add(k);
+        }
+        self._setPose(name, ms);
+      },
       emit: (name, data) => self._emit(name, data),
       fx: (name, o) => self._api.fx(name, o),
       say: (ms) => self._api.say(ms),
@@ -2227,6 +3046,7 @@ class Avatar3D {
     if (!a) return;
     a.token.cancelled = true;
     this._action = null;
+    if (a.name === 'park' || a.name === 'remount') this._settleBike(a.name === 'park' ? 'parked' : 'riding');
     this._releaseAction(300, a.token);
     this._setExpression(a.exprBefore);
   }
@@ -2324,6 +3144,22 @@ function gaitFoot(phi, g, out) {
   out.y = g.lift * Math.sin(Math.PI * smooth(u));
   out.psi = u < 0.45 ? lerp(g.toe, -5, smooth(u / 0.45)) : lerp(-5, -g.heel, smooth((u - 0.45) / 0.55));
   return out;
+}
+
+// The left hand leaves the bar, flips the visor up (1) and slides on to the cheek, or snaps it shut (0) and goes back to the grip.
+async function flipVisor(c, open) {
+  const near = c.bike().near > 0;
+  c.to({ barL: 0, openL: 0.7 }, 160);
+  await c.hold('hand', 'L', { visor: true }, open ? 460 : near ? 520 : 660, { arc: [0.07, 0, 0.1], ease: 'inOutSine' });
+  await c.drive({ visor: open }, open ? 190 : 110, open ? 'inOut' : 'in');
+  c.emit('bike', { type: 'visor', open: !!open });
+  if (open) {
+    c.to({ openL: 0.45 }, 260);
+    c.hold('hand', 'L', { helmet: true }, 500, { arc: [0.03, 0, 0], ease: 'inOutSine' }).catch(() => {});
+    return;
+  }
+  c.hold('hand', 'L', { grip: true }, 480, { arc: [0.1, 0, 0.1], ease: 'inOutSine' });
+  c.to({ barL: 1, openL: 0 }, 460, 'in');
 }
 
 // ------------------------------------------------------------------------------------------------- actions
@@ -2439,32 +3275,187 @@ const ACTIONS3D = {
 
   async land(c) {
     c.emit('land', {});
-    if (c.opts.umbrella) {
-      await c.to({ hipY: -0.055, spinePitch: 5, chestPitch: 1, headPitch: 3, hLx: 0.18, hLy: -0.37 }, 160, 'inOut');
-      await c.to({ hipY: 0, spinePitch: 1.5, chestPitch: -1.5, headPitch: 0, hLx: 0.1, hLy: -0.44 }, 320, 'inOut');
-      return;
-    }
     await c.to({ hipY: -0.11, spinePitch: 9, chestPitch: 4, headPitch: 4, hLx: 0.2, hRx: -0.2, hLz: 0.14, hRz: 0.14, hLy: -0.38, hRy: -0.38 }, 110, 'out');
     await c.to({ hipY: 0, spinePitch: 1.5, chestPitch: -2, headPitch: -1, hLx: 0.09, hRx: -0.09, hLz: 0.07, hRz: 0.07, hLy: -0.46, hRy: -0.46 }, 480, 'outBack');
   },
 
-  async throwUmbrella(c) {
-    if (c.propKind !== 'umbrella') return;
-    c.reserveThrowFrame();
+  // Stopped astride with the engine idling -> stand down, engine off, helmet on the tank, off the bike, beside it facing the user.
+  async park(c) {
+    const B = c.bike();
+    if (!B) return;
+    const { near } = B;
+    const N = near > 0 ? 'L' : 'R';
+    const X = near > 0 ? 'R' : 'L';
     c.ownHead();
-    const dir = c.opts.dir || 1;
-    await c.to({ hRx: -0.1 - dir * 0.16, hRy: 0.25, hRz: 0.14, chestYaw: -dir * 5 }, 180, 'inOut');
-    await c.to({ hRx: -0.1 + dir * 0.22, hRy: 0.18, hRz: 0.2, aRoll: -dir * 14, chestYaw: dir * 5 }, 240, 'in');
-    const flight = c.tossUmbrella(dir);
-    c.emit('release', { dir });
-    // Complete the follow-through and reach the hip before revealing the reminder's prop.
-    await c.to({ hRx: -0.12, hRy: -0.47, hRz: -0.07, pRx: -0.38, pRy: -0.05, pRz: -1,
-      aRoll: 0, aTilt: 0, chestYaw: 0, openR: 1, propVis: 0 }, 360, 'inOut');
-    await c.to({ openR: 0 }, 140, 'inOut');
-    c.av.pose('present', { duration: 600 });
-    await c.to({ hRx: -0.07, hRy: -0.235, hRz: 0.27, pRx: -0.55, pRy: -1, pRz: -0.4,
-      aTilt: -7, aRoll: 5, propVis: 1 }, 550, 'inOut');
-    await flight;
+    // one blip, then the engine dies and there is only smoke and silence
+    await c.wait(80);
+    c.to({ headPitch: -4 }, 260, 'inOut');
+    await c.blip();
+    await c.wait(80);
+    c.engine(false);
+    await c.wait(170);
+    const lid = !!B.tpl.helmet;
+    const look = lid ? c.wait(40).then(() => flipVisor(c, 1)) : Promise.resolve(); // meanwhile:
+    look.catch(() => {});
+    // left boot hooks the stand and pushes it forward
+    const { kick } = B.tpl;
+    c.to({ headPitch: 10, headYaw: 15 }, 300, 'inOut');
+    await c.hold('foot', 'L', { p: [0.29, 0.07, kick[0].z - 0.12], psi: 16, pole: [0.5, 0.2, 1] }, 220);
+    c.drive({ stand: 1 }, 200, 'inOut');
+    await c.hold('foot', 'L', { p: [0.31, 0.05, Math.min(kick[1].z - 0.1, 0.3)], psi: -12, pole: [0.5, 0.2, 1] }, 210);
+    c.emit('bike', { type: 'stand' });
+    c.hold('foot', 'L', c.groundSpot('L'), 280);
+    // the weight goes over onto the stand, with a dead stop and a nudge back
+    c.to({ headPitch: -5, headYaw: 0, spinePitch: 20 }, 420, 'inOut');
+    c.hold('foot', 'R', c.groundSpot('R', true), 420);
+    c.drive({ lean: 1, steer: 5 }, 420, (t) => (t < 0.62 ? (t / 0.62) ** 2 : 1 - 0.1 * Math.sin(((t - 0.62) / 0.38) * Math.PI)));
+    await c.wait(290);
+    await look;
+    if (lid) {
+      // both palms on the cheeks, head bowed, and straight off
+      c.to({ barR: 0, openR: 0.45 }, 300, 'inOut');
+      c.to({ headPitch: 15, neckPitch: 8, spinePitch: 7, shLUp: 6, shRUp: 6 }, 600, 'inOut');
+      await c.hold('hand', 'R', { helmet: true }, 640, { arc: [-0.1, 0.02, 0.06], ease: 'inOutSine' });
+      await c.drive({ helmet: 0.62 }, 900, lidEase(0, 0.62));
+      // free the hair, breathe out
+      c.to({ headPitch: -2, neckPitch: 0, chestPitch: -4, shLUp: 3, shRUp: 3 }, 260, 'inOut');
+      c.drive({ helmet: 0.7 }, 480, 'inOutSine');
+      await c.to({ headYaw: near * 13, headRoll: near * 5 }, 150, 'inOutSine');
+      await c.to({ headYaw: -near * 12, headRoll: -near * 4 }, 190, 'inOutSine');
+      c.to({ headYaw: near * 5, headRoll: 0 }, 180, 'inOutSine');
+      // over the tank, turned to the viewer, let down; the hands open once it stands
+      c.drive({ helmet: 1 }, 640, lidEase(0.7, 1));
+      c.to({ headPitch: 14, neckPitch: 6, headYaw: near * 4, chestPitch: 2, chestYaw: near > 0 ? 5 : 0, spinePitch: 25, shLUp: -5, shRUp: -5, [`sh${X}Fwd`]: 18 }, 460, 'inOut');
+      await c.wait(600);
+      c.emit('bike', { type: 'helmet' });
+      await c.wait(110);
+      c.to({ openL: 0.8, openR: 0.8 }, 120);
+      c.to({ [`sh${X}Fwd`]: 0, chestYaw: 0 }, 400);
+      for (const side of ['L', 'R']) c.hold('hand', side, { helmet: true, off: 0.06 }, 150, { ease: 'inOutSine' });
+      await c.wait(130);
+    }
+    c.to({ [`bar${N}`]: 1, [`open${N}`]: 0, headPitch: -5, spinePitch: 19 }, 300, 'inOut');
+    c.hold('hand', N, { grip: true }, 420, { arc: [near * 0.06, 0.07, 0], ease: 'inOutSine' });
+    c.to({ [`hw${X}`]: 0, [`open${X}`]: 0.3 }, 340, 'inOut');
+    await c.wait(150);
+    // off: weight onto the near boot, far leg back and over the tail
+    c.pose('idle', 1, { seatW: 1, hwL: near > 0 ? 1 : 0, hwR: near > 0 ? 0 : 1, fwL: 1, fwR: 1, barL: near > 0 ? 1 : 0, barR: near > 0 ? 0 : 1, propVis: 0, sway: 0, breath: 0.4, spinePitch: 19, facingAmt: 1 });
+    c.hold('foot', N, { p: [near * 0.5, 0, -0.09], yaw: near * 10, pole: [near * 0.3, 0, 1] }, 470, { arc: [0, 0.04, 0], ease: 'inOutSine' });
+    c.to({ spinePitch: 17, chestPitch: 5, headPitch: -8, headRoll: 0, neckPitch: -4 }, 360, 'inOut');
+    await c.wait(170);
+    c.swing(X, SWING_OFF(near), 1030, 'inOutSine');
+    c.to({ seatW: 0 }, 460, 'inOut');
+    c.drive({ rootX: -B.dir * 0.05, rootZ: BIKE_Z + 0.3 }, 400, 'inOut');
+    c.to({ hipRoll: -near * 19, spineRoll: near * 9, hipPitch: 12, hipY: -0.03, spinePitch: 22, hipYaw: -near * 16 }, 440, 'inOut');
+    await c.wait(490);
+    c.drive({ rootX: -B.dir * 0.2, rootZ: BIKE_Z + 0.47 }, 490, 'inOut');
+    c.to({ hipRoll: 0, spineRoll: 0, hipPitch: 0, hipY: -0.045, hipYaw: 0, spinePitch: 8, chestPitch: 0, headPitch: 2 }, 480, 'inOut');
+    c.to({ [`hw${N}`]: 0 }, 460, 'inOut');
+    c.to({ [`bar${N}`]: 0 }, 160);
+    await c.wait(540);
+    c.emit('step', { foot: X });
+    // three planted steps that also turn the body toward the user
+    const end = c.beside();
+    c.drive({ rootX: end.x, rootZ: end.z, steer: STEER_LOCK }, 1010, 'inOutSine');
+    c.to({ facingAmt: 0 }, 950, 'inOutSine');
+    c.to({ hipY: -0.04, spinePitch: 2, headPitch: 0, neckPitch: 0, hRx: -0.12, hRy: -0.47, hRz: -0.07, pRx: -0.38, pRy: -0.05, pRz: -1 }, 420, 'inOut');
+    await c.hold('foot', N, c.stepSpot(N, 0.5), 320, { arc: [0, 0.075, 0] });
+    c.emit('step', { foot: N });
+    await c.hold('foot', X, c.stepSpot(X, 1), 440, { arc: [0, 0.08, 0] });
+    c.emit('step', { foot: X });
+    c.to({ hipY: 0, hRx: -0.07, hRy: -0.235, hRz: 0.27, pRx: -0.55, pRy: -1, pRz: -0.4, aTilt: -7, aRoll: 5, propVis: 1 }, 520, 'inOut');
+    await c.hold('foot', N, c.stepSpot(N, 1), 290, { arc: [0, 0.06, 0] });
+    c.emit('step', { foot: N });
+    c.face(0);
+    c.to({ facingAmt: 1 }, 0);
+    c.to({ fwL: 0, fwR: 0 }, 140);
+    c.mode('parked');
+    c.pose('present', 420);
+    await c.wait(60);
+  },
+
+  // The way back: to the bike, over the saddle, helmet on, stand up, engine on. Ends astride, boots on the ground.
+  async remount(c) {
+    const B = c.bike();
+    if (!B) return;
+    const { near } = B;
+    const N = near > 0 ? 'L' : 'R';
+    const X = near > 0 ? 'R' : 'L';
+    c.ownHead();
+    c.mode('riding');
+    c.hold('foot', 'L', c.stepSpot('L', 1), 0);
+    c.hold('foot', 'R', c.stepSpot('R', 1), 0);
+    c.pose('idle', 1, { sway: 0, breath: 0.4, turnC: 0, facingAmt: 0, hRx: -0.12, hRy: -0.46, hRz: -0.06 });
+    c.to({ fwL: 1, fwR: 1 }, 110);
+    c.to({ turnC: 0 }, 160);
+    c.to({ hRx: -0.12, hRy: -0.46, hRz: -0.06, pRx: -0.38, pRy: -0.05, pRz: -1, aTilt: 0, aRoll: 0, hLx: 0.1, hLy: -0.45, hLz: 0.07 }, 320, 'inOut');
+    await c.wait(170);
+    c.to({ propVis: 0 }, 150);
+    c.to({ hipY: -0.045 }, 260, 'inOut');
+    c.face(B.dir);
+    c.to({ facingAmt: 1 }, 900, 'inOutSine');
+    c.drive({ rootX: -B.dir * 0.2, rootZ: BIKE_Z + 0.47 }, 940, 'inOutSine');
+    await c.hold('foot', X, c.stepSpot(X, 0.45), 380, { arc: [0, 0.07, 0] });
+    c.emit('step', { foot: X });
+    await c.hold('foot', N, { p: [near * 0.5, 0, -0.09], yaw: near * 10, pole: [near * 0.3, 0, 1] }, 460, { arc: [0, 0.07, 0] });
+    c.emit('step', { foot: N });
+    c.grab(N, { grip: true }, 860, { arc: [near * 0.05, 0.06, 0], ease: 'inOutSine' });
+    c.to({ [`bar${N}`]: 1 }, 800, 'in');
+    c.to({ spinePitch: 23, headPitch: -10, hipY: -0.05 }, 420, 'inOut');
+    c.drive({ steer: 5, rootX: -B.dir * 0.08 }, 400, 'inOut');
+    await c.hold('foot', X, { p: SWING_OFF(near).at(-1).p, yaw: 0 }, 360, { arc: [0, 0.05, 0] });
+    await c.wait(30);
+    // far leg up and over, down into the saddle
+    c.swing(X, SWING_OFF(near).map((w) => ({ ...w, t: 1 - w.t })).reverse(), 1030, 'inOutSine');
+    c.to({ hipRoll: -near * 19, spineRoll: near * 9, hipPitch: 12, hipY: -0.02, spinePitch: 24, hipYaw: -near * 16, headPitch: -8 }, 400, 'inOut');
+    c.drive({ rootX: -B.dir * 0.05, rootZ: BIKE_Z + 0.3 }, 460, 'inOut');
+    await c.wait(470);
+    c.to({ seatW: 1 }, 500, 'inOut');
+    c.drive({ rootX: 0, rootZ: BIKE_Z }, 500, 'inOut');
+    c.to({ hipRoll: 0, spineRoll: 0, hipPitch: 0, hipY: 0, hipYaw: 0, spinePitch: 22, headPitch: -2 }, 460, 'inOut');
+    await c.wait(90);
+    c.hold('foot', N, c.groundSpot(N, true), 400, { arc: [0, 0.03, 0], ease: 'inOutSine' });
+    await c.wait(350);
+    if (X === 'R') c.wait(130).then(() => c.hold('foot', X, c.groundSpot(X, true), 260)).catch(() => {});
+    const lid = !!B.tpl.helmet;
+    if (lid) {
+      // helmet from the tank onto the head, and a tug to seat it
+      c.to({ openL: 0.45, openR: 0.45, barL: 0, barR: 0, spinePitch: 25, chestYaw: near > 0 ? 3 : -2, headPitch: 6, [`sh${X}Fwd`]: 18 }, 300);
+      c.grab(X, { helmet: true }, 500, { arc: [-near * 0.08, 0.05, 0], ease: 'inOutSine' });
+      await c.hold('hand', N, { helmet: true }, 500, { arc: [near * 0.06, 0.07, 0], ease: 'inOutSine' });
+      c.drive({ helmet: 0.05 }, 1000, lidEase(1, 0.05));
+      c.to({ headPitch: 13, neckPitch: 7, spinePitch: 6, shLUp: 6, shRUp: 6, chestYaw: 0, [`sh${X}Fwd`]: 0 }, 700, 'inOut');
+      await c.wait(980);
+      c.to({ shLUp: -3, shRUp: -3, headPitch: 17 }, 130, 'inOut');
+      await c.drive({ helmet: 0 }, 130, 'in');
+      c.hold('hand', 'L', { grip: true }, 660, { arc: [0.12, 0, 0.08], ease: 'inOutSine' });
+      c.hold('hand', 'R', { grip: true }, 660, { arc: [-0.12, 0, 0.08], ease: 'inOutSine' });
+    } else c.grab(X, { grip: true }, 430, { arc: [-near * 0.05, 0.05, 0], ease: 'inOutSine' });
+    c.to({ barL: 1, barR: 1, openL: 0, openR: 0, headPitch: -9, neckPitch: -10, spinePitch: 22, chestPitch: 5, shLUp: -4, shRUp: -4 }, 460, 'inOut');
+    await c.wait(350);
+    // weight off the stand, left heel kicks it back, engine on
+    const { kick } = B.tpl;
+    c.drive({ lean: 0, steer: 0 }, 340, 'inOutSine');
+    c.hold('foot', 'R', c.groundSpot('R'), 340);
+    await c.wait(120);
+    await c.hold('foot', 'L', { p: [0.3, 0.06, Math.min(kick[1].z - 0.05, 0.3)], psi: -8, pole: [0.5, 0.2, 1] }, 190);
+    c.drive({ stand: 0 }, 180, 'in');
+    c.engine(true);
+    await c.hold('foot', 'L', { p: [0.29, 0.09, kick[0].z - 0.14], psi: 14, pole: [0.5, 0.2, 1] }, 190);
+    c.hold('foot', 'L', c.groundSpot('L'), 240);
+    // a look at the viewer and a wave goodbye, then visor down, eyes on the road and a handful of throttle
+    const sad = c.mood === 'sad';
+    c.to({ headYaw: near * (sad ? 30 : 42), neckYaw: near * (sad ? 20 : 28), headPitch: sad ? 2 : -5, spineYaw: near * 6 }, 330, 'inOutSine');
+    await c.wait(120);
+    await c.waveBye(sad, sad ? 1.7 : 1.6);
+    c.to({ headYaw: 0, neckYaw: 0, spineYaw: 0, headPitch: -9, neckPitch: -10 }, 330, 'inOutSine');
+    if (lid) {
+      await c.wait(near > 0 ? 0 : 240); // the far hand waits for the head to come round
+      await flipVisor(c, 0);
+    } else await c.hold('hand', 'L', { grip: true }, 460, { arc: [0.06, 0.04, 0.02], ease: 'inOutSine' });
+    await (sad ? c.wait(320) : c.blip()); // either way the left hand is back on its grip before the bike moves
+    c.pose('ride', 1);
+    await c.wait(200);
   },
 
   async sigh(c) {
@@ -2545,7 +3536,9 @@ const ACTIONS3D = {
     await c.to({ hipX: 0, hipRoll: 0, spineRoll: 0, headRoll: 0, fistL: 0 }, 300);
   },
 };
-export const ACTIONS_3D = Object.keys(ACTIONS3D);
+ACTIONS3D.park.releaseMs = 320;
+ACTIONS3D.remount.releaseMs = 60;
+export const ACTIONS_3D = Object.keys(ACTIONS3D).filter((n) => n !== 'park' && n !== 'remount');
 
 // ------------------------------------------------------------------------------------------------- props (3D)
 function fakeGlass(opts = {}) {
@@ -2675,33 +3668,6 @@ function buildProp(kind, emoji) {
     // phone frame: long axis = prop axis (+Y), screen faces +Z (away from the palm); held near its lower third
     ph.position.set(0, 0.025, 0.0);
     group.add(ph);
-  } else if (kind === 'umbrella') {
-    const shaftMat = new T.MeshStandardMaterial({ color: 0x2a2f3a, roughness: 0.4, metalness: 0.6 });
-    const shaft = new T.Mesh(new T.CylinderGeometry(0.0055, 0.0055, 0.56, 10), shaftMat);
-    shaft.position.y = 0.26;
-    const handle = new T.Mesh(new T.TorusGeometry(0.028, 0.0085, 10, 20, Math.PI), new T.MeshStandardMaterial({ color: 0x151821, roughness: 0.5 }));
-    handle.rotation.z = Math.PI;
-    handle.position.set(0.028, -0.035, 0);
-    const grip = new T.Mesh(new T.CylinderGeometry(0.011, 0.011, 0.07, 14), new T.MeshStandardMaterial({ color: 0x151821, roughness: 0.6 }));
-    grip.position.y = 0.0;
-    const can = [];
-    for (let i = 0; i <= 10; i++) {
-      const t = i / 10;
-      can.push(new T.Vector2(Math.sin(t * Math.PI * 0.5) * 0.5, Math.cos(t * Math.PI * 0.5) * 0.2));
-    }
-    can.push(new T.Vector2(0.505, -0.008));
-    const canopy = new T.Mesh(new T.LatheGeometry(can, 8), new T.MeshPhysicalMaterial({ color: 0x1c2333, roughness: 0.55, sheen: 0.6, sheenColor: 0x38d3ee, side: T.DoubleSide, flatShading: true }));
-    canopy.position.y = 0.54;
-    const trim = new T.Mesh(new T.TorusGeometry(0.502, 0.004, 6, 8), new T.MeshStandardMaterial({ color: 0x38d3ee, emissive: 0x38d3ee, emissiveIntensity: 0.8 }));
-    trim.rotation.x = Math.PI / 2;
-    trim.rotation.z = Math.PI / 8;
-    trim.position.y = 0.534;
-    const tip = new T.Mesh(new T.CylinderGeometry(0.004, 0.008, 0.05, 8), shaftMat);
-    tip.position.y = 0.76;
-    const fabric = new T.Group();
-    fabric.add(canopy, trim);
-    out.canopy = fabric;
-    group.add(shaft, handle, grip, fabric, tip);
   } else if (kind === 'sprite') {
     const sp = new T.Sprite(new T.SpriteMaterial({ map: emojiTexture(emoji), transparent: true, depthWrite: false }));
     sp.scale.set(0.13, 0.13, 0.13);
@@ -2711,6 +3677,34 @@ function buildProp(kind, emoji) {
   }
   return out;
 }
+
+// The buddy's output transform, studio reflections and lights. Returns the environment render target (caller disposes).
+// Exported with loadThree so dev renders (scripts/capture-motion.cjs) show a model exactly as the app does.
+export function lightStudio(renderer, scene) {
+  renderer.setClearColor(0x000000, 0);
+  renderer.outputColorSpace = T.SRGBColorSpace;
+  renderer.toneMapping = T.NeutralToneMapping;
+  renderer.toneMappingExposure = 1.04;
+  const pm = new T.PMREMGenerator(renderer);
+  const envScene = makeStudio();
+  const envRT = pm.fromScene(envScene, 0.035);
+  disposeTree(envScene);
+  pm.dispose();
+  scene.environment = envRT.texture;
+  scene.environmentIntensity = 0.55;
+  const hemi = new T.HemisphereLight(0xdfe8ff, 0x3b3330, 0.85);
+  const key = new T.DirectionalLight(0xfff0e2, 2.5);
+  key.position.set(-2.4, 3.4, 3.6);
+  const rim = new T.DirectionalLight(0xa4dcff, 3.2);
+  rim.position.set(2.6, 2.6, -3.2);
+  const rim2 = new T.DirectionalLight(0xc6d8ff, 1.3);
+  rim2.position.set(-2.8, 1.8, -2.6);
+  const fill = new T.DirectionalLight(0xffffff, 0.45);
+  fill.position.set(1.8, 0.6, 3);
+  scene.add(hemi, key, rim, rim2, fill);
+  return envRT;
+}
+export const loadThree = () => loadLib().then(() => ({ T, GLTFLoader: GLTFLoaderC }));
 
 function makeStudio() {
   const scene = new T.Scene();
@@ -2732,6 +3726,26 @@ function makeStudio() {
   return scene;
 }
 
+// Headlight beam: bright at the left edge's middle, widening and dying out well before the other edges.
+function beamTexture() {
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 64;
+  const g = c.getContext('2d');
+  const img = g.createImageData(128, 64);
+  for (let y = 0; y < 64; y++) {
+    for (let x = 0; x < 128; x++) {
+      const u = (x + 0.5) / 128;
+      const half = 0.07 + 0.3 * u;
+      const v = Math.abs((y + 0.5) / 64 - 0.5) / half;
+      const a = (1 - u) ** 2.2 * Math.max(0, 1 - v * v) ** 1.5 * smooth(u / 0.03);
+      const i = (y * 128 + x) * 4;
+      img.data.set([255, 255, 255, 255 * a], i);
+    }
+  }
+  g.putImageData(img, 0, 0);
+  return new T.CanvasTexture(c);
+}
 function blobTexture(soft = false) {
   const c = document.createElement('canvas');
   c.width = c.height = 128;
@@ -2891,7 +3905,7 @@ export function createAvatar3D(host, opts = {}) {
       });
     },
 
-    glideTo({ x, y } = {}, { ms = 1000, ease = 'inOut', sway = 0 } = {}) {
+    glideTo({ x, y } = {}, { ms = 1000, ease = 'inOut' } = {}) {
       a._wake();
       if (a._glide) a._glide.resolve(false);
       if (a._failed || a._destroyed) {
@@ -2901,7 +3915,66 @@ export function createAvatar3D(host, opts = {}) {
         return Promise.resolve(false);
       }
       return new Promise((resolve) => {
-        a._glide = { x0: a._x, y0: a._y, x1: x ?? a._x, y1: y ?? a._y, t0: a._clock, dur: Math.max(0.001, ms / 1000), ease: ease === 'canopy' ? canopyDescent : easeFn(ease), sway, resolve };
+        a._glide = { x0: a._x, y0: a._y, x1: x ?? a._x, y1: y ?? a._y, t0: a._clock, dur: Math.max(0.001, ms / 1000), ease: easeFn(ease), resolve };
+      });
+    },
+
+    /** Whether smoke from the bike still hangs on the stage. */
+    get smoking() { return !!a._smoke?.active; },
+
+    /** null, or what the buddy is doing with its bike: 'riding' | 'parked'. */
+    get bike() { return a._bike ? a._bike.mode : null; },
+
+    /** px from the avatar box centre (the saddle) to the ends of the bike. */
+    get bikeReach() {
+      const tpl = a._bike?.tpl || { noseZ: 1.5, tailZ: -0.95 };
+      const px = a._k * (a._camD ? a._camD / (a._camD - BIKE_Z - 0.35) : 0.95);
+      return { nose: tpl.noseZ * px, tail: -tpl.tailZ * px };
+    },
+
+    /** Seats the buddy on the bike in riding gear, facing `dir`, with `name` lettered on the tank. Resolves false when there is no bike to ride. */
+    async mountBike({ dir = 1, name = '' } = {}) {
+      const request = ++a._bikeRequest;
+      let tpl;
+      try {
+        [tpl] = await Promise.all([loadBike(), a._loaded]);
+        if (request !== a._bikeRequest || a._destroyed || a._failed || !a._ready) return false;
+        a._cancelAction();
+        a._clearBike();
+        a._seatOnBike(tpl, dir < 0 ? -1 : 1, name);
+        await a._renderer.compileAsync(a._scene, a._camera);
+        if (request !== a._bikeRequest || a._destroyed || a._failed || !a._bike) return false;
+        a._render();
+      } catch (err) {
+        console.error('[avatar-3d] bike unavailable', err);
+        if (!a._destroyed) a._clearBike();
+        return false;
+      }
+      a._wake();
+      return true;
+    },
+
+    /** Rides until av.x === x. from/to: 'cruise' keeps rolling at that end, 'stop' starts from / brakes to standstill. wheelie: lift the front wheel on the way out. */
+    rideTo(x, { from = 'cruise', to = 'stop', ms, wheelie = false } = {}) {
+      const b = a._bike;
+      if (!b || b.mode !== 'riding' || a._failed || a._destroyed) return Promise.resolve(false);
+      a._wake();
+      if (b.ride) b.ride.resolve(false);
+      const metres = Math.abs(x - a._x) / a._k;
+      const gentle = from === 'stop' && a._mood === 'sad';
+      const pull = gentle ? 1.9 : 4.6; // m/s2
+      const stop = 4.6;
+      let dur = ms ? ms / 1000 : 0;
+      let A0 = 0;
+      let B0 = 0;
+      for (let i = 0; i < 8; i++) { // ramps as long as the speed they have to make or lose asks for
+        const v = dur ? (metres / dur) * rideShape(A0, A0, B0).v : 4.6;
+        if (!ms) dur = clamp(metres / v + ((from === 'stop' ? v / pull : 0) + (to === 'stop' ? v / stop : 0)) * 0.5, 1.2, 3.8);
+        A0 = from === 'stop' ? clamp(v / pull / dur, 0.2, to === 'stop' ? 0.45 : 0.95) : 0;
+        B0 = to === 'stop' ? clamp(v / stop / dur, 0.2, from === 'stop' ? 0.45 : 0.75) : 0;
+      }
+      return new Promise((resolve) => {
+        b.ride = { x0: a._x, x1: x, t0: a._clock, dur, a: A0, b: B0, gentle, wheelie: wheelie && !gentle && A0 > 0 && !B0, resolve };
       });
     },
 
@@ -2939,7 +4012,7 @@ export function createAvatar3D(host, opts = {}) {
       }
       if (token.cancelled) return false;
       a._action = null;
-      const releaseMs = name === 'land' && opts.umbrella ? 180 : name === 'throwUmbrella' ? 380 : 620;
+      const releaseMs = fn.releaseMs ?? 620;
       a._releaseAction(releaseMs, token);
       a._setExpression(exprBefore);
       await new Promise((res) => a._after(releaseMs, res));
@@ -2962,9 +4035,9 @@ export function createAvatar3D(host, opts = {}) {
 
     stop() {
       a._walkRequest++;
+      a._bikeRequest++;
       a._cancelAction();
-      a._clearThrown();
-      a._S.hipRoll.dyn = a._S.spineRoll.dyn = a._S.aRoll.dyn = 0;
+      a._clearBike();
       if (a._loco) a._finishLoco(false);
       if (a._glide) {
         a._glide.resolve(false);
@@ -3020,7 +4093,7 @@ export function createAvatar3D(host, opts = {}) {
     setProp(prop = 'none', emoji) {
       a._propId = PROP_IDS.includes(prop) ? prop : 'none';
       a._emoji = typeof emoji === 'string' ? emoji : '';
-      if (!a._propOverride) a._mountProp();
+      a._mountProp();
       a._wake();
     },
 
@@ -3084,7 +4157,7 @@ export function createAvatar3D(host, opts = {}) {
       if (!a._ready) return null;
       const P = a._P;
       const v = (p) => [+p.x.toFixed(3), +p.y.toFixed(3), +p.z.toFixed(3)];
-      const out = { clock: +a._clock.toFixed(3), y: a._y, propKind: a._propKind, umbrellaOpen: a._F.umbrellaOpen, propVisible: a._F.propVis, pose: a._poseName, frames: a._frameN, timers: a._timers.length, yaw: +a._yaw.v.toFixed(1), x: a._x, gait: +a._gait.w.toFixed(2), phase: +a._gait.phase.toFixed(3) };
+      const out = { clock: +a._clock.toFixed(3), y: a._y, propKind: a._propKind, propVisible: a._F.propVis, pose: a._poseName, frames: a._frameN, timers: a._timers.length, yaw: +a._yaw.v.toFixed(1), x: a._x, gait: +a._gait.w.toFixed(2), phase: +a._gait.phase.toFixed(3) };
       for (const n of ['Hips', 'Head', 'LeftArm', 'LeftForeArm', 'LeftHand', 'RightArm', 'RightForeArm', 'RightHand', 'LeftFoot', 'RightFoot', 'LeftLeg', 'RightLeg', 'LeftToeBase', 'RightToeBase']) out[n] = v(P[n]);
       out.mouth = v(a._anchorsM.mouth);
       out.spout = v(a._spoutM);
@@ -3096,24 +4169,6 @@ export function createAvatar3D(host, opts = {}) {
         const ax = new T.Vector3(0, 1, 0).applyQuaternion(q);
         out.propAxis = v(ax);
         out.wristSolve = a._wristProbe;
-        if (a._propKind === 'umbrella') {
-          const lo = {x:Infinity,y:Infinity}, hi = {x:-Infinity,y:-Infinity};
-          const inverse = a._root.matrixWorld.clone().invert();
-          const point = new T.Vector3();
-          a._prop.group.traverse(mesh => {
-            if (!mesh.isMesh) return;
-            const positions = mesh.geometry.attributes.position;
-            for (let i=0;i<positions.count;i++) {
-              point.fromBufferAttribute(positions,i).applyMatrix4(mesh.matrixWorld).applyMatrix4(inverse);
-              const projected = a._project(point, {});
-              const y = projected.y + a._padTop;
-              projected.x += a._padSide;
-              lo.x=Math.min(lo.x,projected.x);lo.y=Math.min(lo.y,y);
-              hi.x=Math.max(hi.x,projected.x);hi.y=Math.max(hi.y,y);
-            }
-          });
-          out.propCanvasBounds = {left:lo.x,top:lo.y,right:hi.x,bottom:hi.y,width:a._cw,height:a._ch};
-        }
       }
       // feet in world space (for slide checks): screen x of each ankle
       const fw = (n) => {
@@ -3125,7 +4180,15 @@ export function createAvatar3D(host, opts = {}) {
       out.airborne = +a._air.v.toFixed(3);
       out.rootHeight = +a._root.position.y.toFixed(3);
       out.propRenderScale = a._prop?.group.scale.x;
-      out.thrown = a._thrown ? {position: v(a._thrown.object.position), velocity:v(a._thrown.velocity), age:a._thrown.age} : null;
+      if (a._bike) {
+        const b = a._bike;
+        out.bike = {
+          mode: b.mode, dir: b.dir, speed: +b.v.toFixed(3), accel: +b.a.toFixed(2), rpm: +b.rpm.toFixed(3), engine: b.engine,
+          wheel: +(b.spin / b.tpl.wheelR[0]).toFixed(3), lean: +(b.vals.lean * b.tpl.leanDeg).toFixed(2), stand: +b.vals.stand.toFixed(3),
+          steer: +b.vals.steer.toFixed(1), pitch: +b.pitch.v.toFixed(3), helmet: b.vals.helmet <= 0 ? 'worn' : b.vals.helmet >= 1 ? 'parked' : 'carried',
+          root: [+a._rx.toFixed(3), +a._rz.toFixed(3)], seat: +a._F.seatW.toFixed(3), screen: a._bikeScreen(), errorMm: a._contactErrors(),
+        };
+      }
       out.rotations = {};
       for (const n of ['Hips', 'Head', 'LeftArm', 'LeftForeArm', 'LeftHand', 'RightArm', 'RightForeArm', 'RightHand', 'LeftUpLeg', 'LeftLeg', 'RightUpLeg', 'RightLeg']) {
         out.rotations[n] = a._bones[n].quaternion.toArray();
@@ -3153,6 +4216,7 @@ export function createAvatar3D(host, opts = {}) {
       for (const timer of timers) timer.fn();
       if (a._ro) a._ro.disconnect();
       if (a._renderer) {
+        a._disposeBike();
         if (a._propRoot) {
           for (const c of [...a._propRoot.children]) disposeTree(c);
         }
@@ -3169,6 +4233,7 @@ export function createAvatar3D(host, opts = {}) {
         a._renderer = null;
         templateUsers = Math.max(0, templateUsers - 1);
       }
+      a._smoke?.destroy();
       a.el.remove();
       a._fxWorld.remove();
       a._listeners.clear();

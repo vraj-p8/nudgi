@@ -225,11 +225,11 @@ app.whenReady().then(async () => {
       const oldResponds = overlayResponses.length;
       const oldDone = overlayDone.length;
       await run(win, `document.querySelector('#home-desktop').click()`);
-      const overlayReady = await until(() => !!overlayWin() && run(overlayWin(), `return !!document.querySelector('.nbb-bubble[data-state="asking"]')`), `desktop demo shows ${outcome} bubble`, 20000);
+      const overlayReady = await until(() => !!overlayWin() && run(overlayWin(), `return !!document.querySelector('.nbb-bubble[data-state="asking"]')`), `desktop demo shows ${outcome} bubble`, 30000);
       if (!overlayReady) return false;
       await run(overlayWin(), `document.querySelector('.nbb-bubble [data-outcome=${JSON.stringify(outcome)}]')?.click()`);
       const responded = await until(() => overlayResponses.length > oldResponds && overlayResponses[overlayResponses.length - 1]?.outcome === outcome, `${outcome} answer reaches main process`, 8000);
-      const finished = await until(() => overlayDone.length > oldDone, `${outcome} demo finishes`, 15000);
+      const finished = await until(() => overlayDone.length > oldDone, `${outcome} demo finishes`, 45000);
       check(`desktop demo ${outcome} answer reaches the main process`, responded, JSON.stringify(overlayResponses[overlayResponses.length - 1]));
       return finished;
     };

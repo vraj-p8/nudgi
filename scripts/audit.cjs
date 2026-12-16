@@ -16,11 +16,12 @@ const HOTKEY = 'CommandOrControl+Alt+F11';
 const auditWater = makeReminder('water', 'water');
 auditWater.schedule.from = auditWater.schedule.to = '00:00'; // outcome checks must also work outside daytime hours
 fs.writeFileSync(path.join(dataDir, 'config.json'), JSON.stringify(sanitizeConfig({
-  settings: { avatarId: 'nova', userName: 'Audit', launchAtLogin: false, hotkey: HOTKEY, entrance: 'walk', sound: false, autoDismissSec: 15 },
+  settings: { avatarId: 'nova', userName: 'Audit', launchAtLogin: false, hotkey: HOTKEY, sound: false, autoDismissSec: 15 },
   runtime: { onboarded: !welcome },
   reminders: [auditWater],
 })));
 process.env.NUDGE_USER_DATA = dataDir;
+app.commandLine.appendSwitch('force-prefers-reduced-motion'); // the calm walk keeps these runs short; verify-entrances covers the ride
 process.argv.push('--settings');
 if (!welcome) process.argv.push('--demo');
 
@@ -115,9 +116,9 @@ app.whenReady().then(async () => {
       check('dismiss adds no stat', (Object.values(st.stats.water)[0] || {}).later === 1 && !(Object.values(st.stats.water)[0] || {}).missed, JSON.stringify(st.stats.water));
 
       // ---- 4. settings validation + persistence
-      st = await run(settings, `return await nudge.updateSettings({ size: 'xl', volume: 7, autoDismissSec: 2, side: 'top', entrance: 'teleport', userName: '${'x'.repeat(60)}' })`);
+      st = await run(settings, `return await nudge.updateSettings({ size: 'xl', volume: 7, autoDismissSec: 2, side: 'top', userName: '${'x'.repeat(60)}' })`);
       const s = st.settings;
-      check('invalid settings sanitized', ['s', 'm', 'l'].includes(s.size) && s.volume <= 1 && s.autoDismissSec >= 15 && ['left', 'right'].includes(s.side) && ['walk', 'drop', 'peek', 'random'].includes(s.entrance) && s.userName.length <= 24, JSON.stringify({ size: s.size, volume: s.volume, auto: s.autoDismissSec, side: s.side, entrance: s.entrance, name: s.userName.length }));
+      check('invalid settings sanitized', ['s', 'm', 'l'].includes(s.size) && s.volume <= 1 && s.autoDismissSec >= 15 && ['left', 'right'].includes(s.side) && s.userName.length <= 24, JSON.stringify({ size: s.size, volume: s.volume, auto: s.autoDismissSec, side: s.side, entrance: s.entrance, name: s.userName.length }));
       await run(settings, `return await nudge.updateSettings({ size: 'l', side: 'left', bubbleStyle: 'bubble', volume: 0.3, userName: 'Audit' })`);
       await pause(1500);
       const cs = readCfg().settings;

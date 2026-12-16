@@ -11,7 +11,7 @@ const dataDir = path.join(out, `user-data-${Date.now()}`);
 fs.mkdirSync(path.join(dataDir, 'avatars'), { recursive: true });
 if (avatarId === 'me3d') fs.copyFileSync(process.env.NUDGE_TEST_MODEL, path.join(dataDir, 'avatars/avatar.glb'));
 const config = sanitizeConfig({
-  settings: { avatarId, userName: 'friend', launchAtLogin: false, hotkey: '', entrance: 'walk', sound: false, autoDismissSec: 30 },
+  settings: { avatarId, userName: 'friend', launchAtLogin: false, hotkey: '', sound: false, autoDismissSec: 30 },
   runtime: { onboarded: true },
 });
 fs.writeFileSync(path.join(dataDir, 'config.json'), JSON.stringify(config));
@@ -42,7 +42,7 @@ app.whenReady().then(async () => {
   await run(overlay, 'document.querySelector("[data-outcome=yes]").click()');
   const t0 = Date.now();
   let n = 0;
-  while (!done && Date.now() - t0 < 16000) {
+  while (!done && Date.now() - t0 < 40000) {
     fs.writeFileSync(path.join(out, `f${String(n++).padStart(3, '0')}.png`), (await overlay.webContents.capturePage(rect)).toPNG());
     await pause(120);
   }

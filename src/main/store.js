@@ -160,8 +160,6 @@ function cleanSetting(key, value, ctx) {
       return oneOf(value, SIDES);
     case 'bubbleStyle':
       return oneOf(value, BUBBLE_STYLES);
-    case 'entrance':
-      return oneOf(value, D.ENTRANCES);
     case 'hotkey':
       return cleanAccelerator(value);
     case 'volume':

@@ -9,7 +9,7 @@
 // Overlay URL params: ?demo=<templateKey>  auto-runs that template once the overlay is ready.
 //                     &kind=welcome        sends a welcome run instead.
 //                     &streak=N            sets vars.laterStreak; &count=N sets vars.count.
-//                     &entrance=walk|drop|peek  &avatar=<id>  &style=comic|bubble  &size=s|m|l  &side=left|right
+//                     &avatar=<id>  &name=<text>  &style=comic|bubble  &size=s|m|l  &side=left|right
 
 if (!window.nudge) {
   const templates = await fetch(new URL('../../main/templates.json', import.meta.url)).then((r) => r.json());
@@ -32,14 +32,13 @@ if (!window.nudge) {
   const reminders = [fromTemplate('water', 'water'), { ...fromTemplate('call', 'call'), enabled: false }];
   let state = {
     settings: {
-      userName: 'friend',
+      userName: params.get('name') ?? 'friend',
       avatarId: params.get('avatar') || 'nova',
       avatarColor: null,
       customAvatar: null,
       size: params.get('size') || 'm',
       side: params.get('side') || 'right',
       bubbleStyle: params.get('style') || 'comic',
-      entrance: params.get('entrance') || 'random',
       hotkey: 'CommandOrControl+Alt+B',
       sound: true,
       volume: 0.6,
@@ -96,9 +95,9 @@ if (!window.nudge) {
       kind,
       preview: true,
       reminder: kind === 'welcome' ? welcome : reminder,
-      avatar: { id: reminder.avatarId || s.avatarId, color: s.avatarColor, customUrl: s.customAvatar ? s.customAvatar.url : null },
+      avatar: { id: reminder.avatarId || s.avatarId, rider: s.userName, color: s.avatarColor, customUrl: s.customAvatar ? s.customAvatar.url : null },
       settings: {
-        size: s.size, side: s.side, bubbleStyle: s.bubbleStyle, entrance: s.entrance,
+        size: s.size, side: s.side, bubbleStyle: s.bubbleStyle,
         sound: s.sound, volume: s.volume, voice: s.voice, autoDismissSec: s.autoDismissSec,
       },
       vars: {

@@ -29,6 +29,21 @@ $('stop').onclick = () => av.stop();
 $('left').onclick = () => av.walkTo(16);
 $('right').onclick = () => av.walkTo(floor.clientWidth - av.width - 16);
 $('front').onclick = () => av.setFacing(0);
+// The bike, one beat per button (docs/BIKE-ENTRANCE.md). It rides right, so the exhaust side faces the viewer.
+$('ride').onclick = async () => {
+  av.stop();
+  if (!(await av.mountBike({ dir: 1 }))) { $('status').textContent = 'No bike available'; return; }
+  av.x = -av.bikeReach.nose - av.width;
+  av.rideTo((floor.clientWidth - av.width) / 2, { from: 'cruise', to: 'stop', ms: 2200 });
+};
+$('park').onclick = () => av.play('park');
+$('remount').onclick = () => av.play('remount');
+$('leave').onclick = async () => {
+  if (av.bike !== 'riding') return;
+  await av.rideTo(floor.clientWidth + av.bikeReach.tail + av.width, { from: 'stop', to: 'cruise', ms: 2600 });
+  av.stop();
+  center();
+};
 $('background').onclick = () => $('stage').classList.toggle('light');
 let debug = false;
 $('debug').onclick = () => av.debug(debug = !debug);

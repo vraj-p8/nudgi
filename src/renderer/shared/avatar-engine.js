@@ -73,9 +73,9 @@
  *   Virtual channels animate like parts: prop { tilt } (world degrees, − = top toward the face), look { x, y }
  *   (pupils, −1..1), view { turn } (−1 left … 1 right 3/4 turn), mouth { open } (scale of mouth:o, 1 = normal).
  *   PoseValues = PartValues + optional { ik: { L|R: target }, expression, faceSets: { eyes|brows|mouth },
- *     variants: { set: value }, front: ['armL'], propOverride: 'umbrella', mirror: true }.
+ *     variants: { set: value }, front: ['armL'], mirror: true }.
  *     mirror: body/torso/head rot, view.turn and look.x flip with the facing direction (e.g. 'peek').
- *   Engine poses: idle, present, wave, shrug, sad, happy, think, peek, umbrella. Override any value per avatar:
+ *   Engine poses: idle, present, wave, shrug, sad, happy, think, peek. Override any value per avatar:
  *     poses: { present: { ik: { R: [152, 184] } }, sad: { tail: { rot: 20 } } }
  *
  * ---------------------------------------------------------------------------------------------------------------
@@ -128,14 +128,15 @@
  * 5. PUBLIC API  (see createAvatar)
  * ---------------------------------------------------------------------------------------------------------------
  *   av.el, av.width, av.height, av.x, av.y, av.timeScale, av.mood, av.facing, av.busy, av.def
- *   setFacing(1|-1|0) · walkTo(x, {speed, mood}) · glideTo({x, y}, {ms, ease, sway}) · pose(name, {duration})
+ *   setFacing(1|-1|0) · walkTo(x, {speed, mood}) · glideTo({x, y}, {ms, ease}) · pose(name, {duration})
  *   expression(name) · setMood(m) · play(name, opts) · stop() · say(ms) · lookAt(cx, cy) | lookAt(null)
  *   fx(name, opts) → {stop, done} (fx('clear') stops all) · setProp(id, emoji) · setColor(hex|null)
  *   setAvatar(id, customUrl) · setHeight(px) · anchor(name) → {x, y} host px · hitTest(cx, cy) · on(evt, cb) → off
+ *   3D buddies can also ride: mountBike({dir, name}) · rideTo(x, {from, to, ms, wheelie}) · bikeReach · bike (docs/BIKE-ENTRANCE.md);
+ *   a 2D buddy answers false / null.
  *   debug(bool) (draws pivots & anchors) · destroy()
  */
 
-import { canopyDescent, canopySway } from './entrance-motion.js';
 import { AVATAR_DEFS, AVATAR_ORDER } from './avatars/index.js';
 import { PROPS, PROP_META, renderProp, namespaceIds } from './props.js';
 import { FX, playFx } from './fx.js';
@@ -306,7 +307,7 @@ export const MOVES = [
     ['lookAround', 'Look around'], ['dance', 'Happy dance'], ['poke', 'Poked'], ['pet', 'Petted'],
   ].map(([id, name]) => ({ id, name })),
 ];
-export const POSE_NAMES = ['idle', 'present', 'wave', 'shrug', 'sad', 'happy', 'think', 'peek', 'umbrella'];
+export const POSE_NAMES = ['idle', 'present', 'wave', 'shrug', 'sad', 'happy', 'think', 'peek'];
 export const EXPRESSION_NAMES = ['neutral', 'happy', 'sad', 'surprised', 'closed', 'love'];
 
 const CUSTOM_COLORS = { primary: '#12B5D0', secondary: '#26324D', accent: '#FF8A5B' };
@@ -384,10 +385,6 @@ const POSES = {
   peek: {
     mirror: true, body: { rot: 8 }, head: { rot: 9 }, view: { turn: 0.45 },
     armL: { rot: 16 }, forearmL: { rot: -38 }, armR: { rot: -16 }, forearmR: { rot: 38 }, faceSets: { brows: 'raised' },
-  },
-  umbrella: {
-    propOverride: 'umbrella', ik: { R: [146, 120] }, prop: { tilt: -16 }, armL: { rot: 36 }, forearmL: { rot: -22 },
-    head: { rot: -3 }, look: { y: -0.25 },
   },
 };
 
@@ -598,36 +595,12 @@ const ACTION_LIB = {
   async land(c) {
     c.face({ eyes: 'closed', mouth: 'o' });
     c.emit('land');
-    // Knees absorb the impact on jointed legs; the umbrella hand stays overhead until it is thrown.
+    // Knees absorb the impact on jointed legs.
     const kn = c.knees;
-    const armR = (rot, fore) => (c.opts.umbrella ? {} : { armR: { rot }, ...(fore === undefined ? {} : { forearmR: { rot: fore } }) });
-    await c.to({ body: kn ? { sy: 0.96, sx: 1.02, y: 5 } : { sy: 0.78, sx: 1.14 }, armL: { rot: 55 }, forearmL: { rot: -20 }, ...armR(-55, 20), head: { y: 3 } }, 95, 'out');
+    await c.to({ body: kn ? { sy: 0.96, sx: 1.02, y: 5 } : { sy: 0.78, sx: 1.14 }, armL: { rot: 55 }, forearmL: { rot: -20 }, armR: { rot: -55 }, forearmR: { rot: 20 }, head: { y: 3 } }, 95, 'out');
     c.face({ eyes: 'open', mouth: 'grin' });
-    await c.to({ body: kn ? { sy: 1.02, sx: 0.99, y: -1 } : { sy: 1.06, sx: 0.97 }, armL: { rot: 22 }, ...armR(-22), head: { y: -1 } }, 210, 'out');
-    await c.to({ body: { sy: 1, sx: 1, y: 0 }, armL: { rot: 4 }, forearmL: { rot: -7 }, ...armR(-4, 9), head: { y: 0 } }, 280, 'inOut');
-  },
-
-  // Ballistic umbrella throw after a drop entrance: wind-up, release with the hand's velocity, the canopy flies off
-  // under gravity while spinning, and the reminder prop is revealed from the hip after the follow-through.
-  async throwUmbrella(c) {
-    if (c.propId !== 'umbrella') return;
-    const dir = c.opts.dir || 1;
-    c.face({ eyes: 'open', brows: 'raised', mouth: 'grin' });
-    await c.to({ torso: { rot: -dir * 4 }, head: { rot: dir * 3 }, prop: { tilt: -dir * 26 }, view: { turn: dir * 0.12 } }, 200, 'inOut');
-    c.ik('R', [100 - dir * 26, 96], 200, 'inOut');
-    await c.wait(200);
-    c.ik('R', [100 + dir * 58, 62], 170, 'in');
-    c.to({ torso: { rot: dir * 5 }, head: { rot: -dir * 2 }, prop: { tilt: dir * 34 } }, 170, 'in');
-    await c.wait(150);
-    c.toss({ vx: dir * 1.15, vy: -1.25, spin: dir * 430 });
-    c.emit('release', { dir });
-    c.ik('R', [100 + dir * 30, 214], 300, 'out');
-    await c.to({ torso: { rot: dir * 2 }, head: { rot: 0 }, prop: { tilt: 0 }, view: { turn: 0 } }, 300, 'out');
-    c.ik('R', null, 380, 'inOut');
-    await c.to({ torso: { rot: 0 } }, 200, 'inOut');
-    c.propVisible(true, 260);
-    c.face({ eyes: 'happy', mouth: 'smile' });
-    await c.wait(220);
+    await c.to({ body: kn ? { sy: 1.02, sx: 0.99, y: -1 } : { sy: 1.06, sx: 0.97 }, armL: { rot: 22 }, armR: { rot: -22 }, head: { y: -1 } }, 210, 'out');
+    await c.to({ body: { sy: 1, sx: 1, y: 0 }, armL: { rot: 4 }, forearmL: { rot: -7 }, armR: { rot: -4 }, forearmR: { rot: 9 }, head: { y: 0 } }, 280, 'inOut');
   },
 
   async lookAround(c) {
@@ -816,7 +789,6 @@ function customDef(url) {
       shrug: { sprite: { sy: 0.97, rot: 5 } },
       think: { ik: { L: null }, front: [], sprite: { rot: -4 } },
       peek: { sprite: { rot: 8 } },
-      umbrella: { ik: { R: null }, forearmR: { x: -40, y: -96 }, prop: { tilt: -10 } },
     },
     actions: CUSTOM_ACTIONS,
     idle: (c, t) => ({ forearmR: { y: Math.sin(t * 2.1) * 2.2, rot: Math.sin(t * 1.3) * 2.5 } }),
@@ -921,7 +893,6 @@ class Avatar {
     }
     this._parseRig();
     this._setColors();
-    this._propOverride = null;
     this._propVisible = 1;
     this._propVisAnim = null;
     this._initChannels();
@@ -1220,11 +1191,6 @@ class Avatar {
     }
     const wantFront = new Set(p.front || []);
     for (const part of ['armL']) this._setFront(part, wantFront.has(part), 'pose');
-    const over = p.propOverride || null;
-    if (over !== this._propOverride) {
-      this._propOverride = over;
-      this._mountProp(over || this._propId);
-    }
     if (p.expression) this._setExpression(p.expression);
   }
 
@@ -1360,7 +1326,7 @@ class Avatar {
     }
     // wrists: follow-through lag behind fast forearm motion, plus a relaxed flick while walking
     for (const side of ['L', 'R']) {
-      if (side === 'R' && (this._propOverride || this._propId) !== 'none') continue; // the grip owns a holding hand
+      if (side === 'R' && this._propId !== 'none') continue; // the grip owns a holding hand
       const fv = this._S[`forearm${side}.rot`];
       if (fv) add(`hand${side}.rot`, clamp(-0.045 * fv.vel, -14, 14));
       if (walkW) add(`hand${side}.rot`, (side === 'L' ? 5 : -5) * walkW * Math.sin(TAU * g.phase + 0.9));
@@ -1626,7 +1592,7 @@ class Avatar {
     }
     pt = [pt[0] + dx, pt[1] + dy];
     if (spout && side === 'R') {
-      const meta = PROP_META[this._propOverride || this._propId] || PROP_META.none;
+      const meta = PROP_META[this._propId] || PROP_META.none;
       const torsoAng = this._torsoI >= 0 ? mangle(this._parts[this._torsoI].w) : 0;
       const r = ((this._out['prop.tilt'] || 0) - torsoAng) * D2R;
       const s = this._tune.propScale;
@@ -1838,59 +1804,6 @@ class Avatar {
     }
   }
 
-  // Releases the held prop as a free-flying copy (gravity + spin, until it leaves the screen) and mounts the
-  // reminder prop hidden in the hand; the throwing action reveals it after its follow-through.
-  // vx / vy are in avatar heights per second, spin in degrees per second.
-  _tossProp({ vx = 1, vy = -1, spin = 360, gravity = 2.6 } = {}) {
-    const root = this._propRoot;
-    const world = this._fxWorld;
-    const ctm = root && world.isConnected ? root.getScreenCTM() : null;
-    if (ctm && this._propVisible > 0.01) {
-      const ns = 'http://www.w3.org/2000/svg';
-      const svg = document.createElementNS(ns, 'svg');
-      svg.setAttribute('aria-hidden', 'true');
-      svg.style.cssText = 'position:absolute;left:0;top:0;width:100%;height:100%;overflow:visible;pointer-events:none';
-      const g = document.createElementNS(ns, 'g');
-      g.innerHTML = root.innerHTML; // gradient references still resolve against the avatar's own defs
-      svg.append(g);
-      world.append(svg);
-      const wr = world.getBoundingClientRect();
-      const m0 = new DOMMatrix([ctm.a, ctm.b, ctm.c, ctm.d, ctm.e - wr.left, ctm.f - wr.top]);
-      const p0 = m0.transformPoint(new DOMPoint(0, 0)); // the grip point
-      const H = this._height;
-      // inherit part of the swinging hand's velocity (avatar units/s → px/s)
-      const st = { x: p0.x, y: p0.y, vx: vx * H + clamp(this._handVel[0] * this._k * 0.35, -H, H), vy: vy * H, a: 0, t: 0 };
-      const place = () => {
-        const m = new DOMMatrix().translate(st.x, st.y).rotate(st.a).translate(-p0.x, -p0.y).multiply(m0);
-        g.setAttribute('transform', `matrix(${m.a} ${m.b} ${m.c} ${m.d} ${m.e} ${m.f})`);
-      };
-      place();
-      let last = performance.now();
-      const fly = (now) => {
-        if (!svg.isConnected) return;
-        const dt = Math.min(0.05, (now - last) / 1000);
-        last = now;
-        // exact integration of constant gravity over the frame
-        st.x += st.vx * dt;
-        st.y += st.vy * dt + 0.5 * gravity * H * dt * dt;
-        st.vy += gravity * H * dt;
-        st.a += spin * dt;
-        st.t += dt;
-        place();
-        if (st.t > 4 || st.y > wr.height + H || st.x < -H * 1.5 || st.x > wr.width + H * 1.5) svg.remove();
-        else requestAnimationFrame(fly);
-      };
-      requestAnimationFrame(fly);
-    }
-    if (this._propVisAnim) {
-      this._propVisAnim();
-      this._propVisAnim = null;
-    }
-    this._propVisible = 0;
-    this._propOverride = null;
-    this._mountProp(this._propId);
-  }
-
   _mountProp(id) {
     if (!this._propRoot) return;
     const pid = PROP_META[id] ? id : 'none';
@@ -1903,7 +1816,7 @@ class Avatar {
     this._water = this._propRoot.querySelector('[data-part="water"]');
     this._waterMeta = PROP_META[pid].water || null;
     this._waterStr = '';
-    if (this._waterMeta && !this._propOverride) this._level = this._waterMeta.level;
+    if (this._waterMeta) this._level = this._waterMeta.level;
     this._propStr = '';
     if (this._gripEl) this._gripEl.style.display = PROP_META[pid].grip === false ? 'none' : '';
     this._syncAnimRates();
@@ -2259,15 +2172,11 @@ class Avatar {
     const gl = this._glide;
     const t = clamp((this._clock - gl.t0) / gl.dur, 0, 1);
     const e = gl.ease(t);
-    const swayX = gl.sway ? canopySway(t).offset * gl.sway : 0;
-    this._x = lerp(gl.x0, gl.x1, e) + swayX * this._k;
+    this._x = lerp(gl.x0, gl.x1, e);
     this._y = lerp(gl.y0, gl.y1, e);
-    const br = this._S['body.rot'];
-    if (gl.sway && br) br.dyn = canopySway(t).roll * gl.sway * 0.18;
     if (t >= 1) {
       this._x = gl.x1;
       this._y = gl.y1;
-      if (br) br.dyn = 0;
       this._glide = null;
       gl.resolve(true);
     }
@@ -2296,14 +2205,10 @@ class Avatar {
       get cancelled() { return token.cancelled; },
       get mood() { return self._mood; },
       get facing() { return self._facing; },
-      get propId() { return self._propOverride || self._propId; },
-      get propMeta() { return PROP_META[self._propOverride || self._propId] || PROP_META.none; },
+      get propId() { return self._propId; },
+      get propMeta() { return PROP_META[self._propId] || PROP_META.none; },
       get t() { return self._clock; },
       get knees() { return !!self._knee; },
-      toss(o) {
-        guard();
-        self._tossProp(o);
-      },
       to(values, ms = 300, ease = 'inOut') {
         guard();
         self._actTo(values, ms, ease);
@@ -2693,6 +2598,11 @@ function createAvatar2D(host, opts = {}) {
     get def() { return a._def; },
     get avatarId() { return a._avatarId; },
     get prop() { return a._propId; },
+    // The bike is 3D only: the director walks in when these say no.
+    bike: null,
+    bikeReach: null,
+    mountBike: async () => false,
+    rideTo: async () => false,
 
     setFacing(f) {
       a._facing = clamp(Math.round(Number(f) || 0), -1, 1);
@@ -2753,11 +2663,11 @@ function createAvatar2D(host, opts = {}) {
       });
     },
 
-    glideTo({ x, y } = {}, { ms = 1000, ease = 'inOut', sway = 0 } = {}) {
+    glideTo({ x, y } = {}, { ms = 1000, ease = 'inOut' } = {}) {
       a._wake();
       if (a._glide) a._glide.resolve(false);
       return new Promise((resolve) => {
-        a._glide = { x0: a._x, y0: a._y, x1: x ?? a._x, y1: y ?? a._y, t0: a._clock, dur: Math.max(0.001, ms / 1000), ease: ease === 'canopy' ? canopyDescent : easeFn(ease), sway, resolve };
+        a._glide = { x0: a._x, y0: a._y, x1: x ?? a._x, y1: y ?? a._y, t0: a._clock, dur: Math.max(0.001, ms / 1000), ease: easeFn(ease), resolve };
       });
     },
 
@@ -2872,9 +2782,9 @@ function createAvatar2D(host, opts = {}) {
     },
 
     setProp(prop = 'none', emoji) {
-      a._propId = PROP_META[prop] && prop !== 'umbrella' ? prop : 'none';
+      a._propId = PROP_META[prop] ? prop : 'none';
       a._emoji = emoji;
-      if (!a._propOverride) a._mountProp(a._propId);
+      a._mountProp(a._propId);
       a._bodyBox = null;
       a._wake();
     },

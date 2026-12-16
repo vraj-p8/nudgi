@@ -44,7 +44,7 @@ const APP_ICON = path.join(ASSETS, process.platform === 'win32' ? 'icon.ico' : '
 
 const PRIORITY = { preview: 0, user: 1, auto: 2 }; // previews jump the queue; scheduled runs wait for the gap
 const RESPONSES = ['yes', 'later', 'timeout', 'dismiss'];
-const EXIT_GRACE_MS = 30 * 1000; // after an answer only the exit animation is left
+const EXIT_GRACE_MS = 45 * 1000; // after an answer only the reaction and the ride off are left
 const CAPTURE_EVERY_MS = 700;
 const IMAGE_EXTS = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg'];
 const MAX_AVATAR_BYTES = 8 * 1024 * 1024;
@@ -296,12 +296,11 @@ function buildPayload(run, area) {
     kind: run.kind,
     preview: !!run.preview,
     reminder: clone(reminder),
-    avatar: { id: avatarId, color: s.avatarColor, customUrl: avatarId === 'me3d' ? localModelUrl() : avatarId === 'custom' ? s.customAvatar.url : null },
+    avatar: { id: avatarId, rider: s.userName || '', color: s.avatarColor, customUrl: avatarId === 'me3d' ? localModelUrl() : avatarId === 'custom' ? s.customAvatar.url : null },
     settings: {
       size: s.size,
       side: s.side,
       bubbleStyle: s.bubbleStyle,
-      entrance: s.entrance,
       sound: s.sound,
       volume: s.volume,
       voice: s.voice,

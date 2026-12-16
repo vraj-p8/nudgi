@@ -15,7 +15,7 @@ fs.mkdirSync(frames, { recursive: true });
 fs.mkdirSync(path.join(dataDir, 'avatars'), { recursive: true });
 if (avatarId === 'me3d') fs.copyFileSync(process.env.NUDGE_TEST_MODEL, path.join(dataDir, 'avatars/avatar.glb'));
 fs.writeFileSync(path.join(dataDir, 'config.json'), JSON.stringify(sanitizeConfig({
-  settings: { avatarId, userName: process.env.NUDGE_TEST_NAME || 'Vraj', launchAtLogin: false, hotkey: '', entrance: 'walk', side: 'right', size: 'm', sound: false, autoDismissSec: 60 },
+  settings: { avatarId, userName: process.env.NUDGE_TEST_NAME || 'Vraj', launchAtLogin: false, hotkey: '', side: 'right', size: 'm', sound: false, autoDismissSec: 60 },
   runtime: { onboarded: true },
 })));
 process.env.NUDGE_USER_DATA = dataDir;
@@ -40,7 +40,7 @@ app.whenReady().then(async () => {
   const t0 = Date.now();
   let answered = false;
   let askingSince = 0;
-  while (!done && Date.now() - t0 < 30000) {
+  while (!done && Date.now() - t0 < 60000) {
     const img = await overlay.webContents.capturePage(rect);
     const t = Date.now() - t0;
     fs.writeFileSync(path.join(frames, `f${String(timing.length).padStart(4, '0')}.png`), img.toPNG());

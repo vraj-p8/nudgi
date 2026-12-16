@@ -39,7 +39,6 @@ export const PROP_META = {
   book: { spout: [0, -14], drinkTilt: 0 },
   emoji: { spout: [0, -16], drinkTilt: 0, grip: false },
   none: { spout: [0, 0], drinkTilt: 0, grip: false },
-  umbrella: { spout: [0, 0], drinkTilt: 0 },
 };
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -235,28 +234,6 @@ const ART = {
     <rect x="-4" y="-23.4" width="6.6" height="1.4" rx="0.7" fill="#9AA6B8"/>
     <path d="M4,8 V15 L6,13.2 L8,15 V8 Z" fill="#FF5A6E"/>
     <rect x="-8.4" y="-36" width="1.6" height="42" rx="0.8" fill="#FFFFFF" opacity="0.28"/>`,
-
-  umbrella: `
-    <defs>
-      <linearGradient id="nbp-umb-canopy" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0" style="stop-color: color-mix(in oklab, var(--nb-primary, #2BB3A3), white 22%)"/>
-        <stop offset="1" style="stop-color: color-mix(in oklab, var(--nb-primary, #2BB3A3), black 18%)"/>
-      </linearGradient>
-      <clipPath id="nbp-umb-clip">
-        <path d="M-66,-104 C-62,-134 -34,-151 0,-151 C34,-151 62,-134 66,-104 Q57.75,-112 49.5,-104 Q41.25,-112 33,-104 Q24.75,-112 16.5,-104 Q8.25,-112 0,-104 Q-8.25,-112 -16.5,-104 Q-24.75,-112 -33,-104 Q-41.25,-112 -49.5,-104 Q-57.75,-112 -66,-104 Z"/>
-      </clipPath>
-    </defs>
-    <path d="M0,-104 V2" stroke="#5B6477" stroke-width="2.4" stroke-linecap="round"/>
-    <path d="M0,-2 V7 C0,13 -9,13 -9,7" fill="none" stroke="#6E4B36" stroke-width="3.6" stroke-linecap="round"/>
-    <path d="M0,-2 V6" stroke="#A47B5F" stroke-width="1.1" stroke-linecap="round" opacity="0.7"/>
-    <g clip-path="url(#nbp-umb-clip)">
-      <rect x="-70" y="-156" width="140" height="56" fill="url(#nbp-umb-canopy)"/>
-      <path d="M0,-151 L-33,-100 L-16.5,-100 Z M0,-151 L33,-100 L16.5,-100 Z M0,-151 L-70,-100 L-66,-125 Z M0,-151 L70,-100 L66,-125 Z" fill="#FFFFFF" opacity="0.92"/>
-      <path d="M-70,-122 C-40,-136 40,-136 70,-122 L70,-100 L-70,-100 Z" fill="#000" opacity="0.08"/>
-      <path d="M-50,-128 C-40,-142 -20,-148 -4,-148" fill="none" stroke="#FFFFFF" stroke-width="5" stroke-linecap="round" opacity="0.35"/>
-    </g>
-    <circle cx="0" cy="-153" r="3.2" fill="#5B6477"/>
-    <circle cx="-0.9" cy="-154" r="1.1" fill="#FFFFFF" opacity="0.6"/>`,
 };
 
 /** SVG markup (no outer <svg>) for a prop in grip-local coordinates. User text (emoji) is escaped. */
@@ -279,8 +256,7 @@ let iconSeq = 0;
 export function createPropIcon(id, emoji, { size = 40 } = {}) {
   const ns = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(ns, 'svg');
-  const box = id === 'umbrella' ? '-72 -160 144 180' : '-30 -54 60 78';
-  svg.setAttribute('viewBox', box);
+  svg.setAttribute('viewBox', '-30 -54 60 78');
   svg.setAttribute('width', String(size));
   svg.setAttribute('height', String(size));
   svg.setAttribute('aria-hidden', 'true');

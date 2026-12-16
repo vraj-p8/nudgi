@@ -7,7 +7,6 @@ const AVATAR_IDS = ['me3d', 'nova', 'custom'];
 const PROP_IDS = ['bottle', 'glass', 'phone', 'mug', 'pill', 'dumbbell', 'glasses', 'book', 'emoji', 'none'];
 const ACTION_IDS = ['drink', 'call', 'stretch', 'breathe', 'cheer', 'nod'];
 const AVATAR_HEIGHTS = { s: 250, m: 360, l: 440 };
-const ENTRANCES = ['walk', 'drop', 'peek', 'random'];
 
 const LIMITS = {
   title: 40,
@@ -47,7 +46,6 @@ const DEFAULT_SETTINGS = Object.freeze({
   size: 'm',
   side: 'right',
   bubbleStyle: 'comic',
-  entrance: 'random',
   hotkey: 'CommandOrControl+Alt+B',
   sound: true,
   volume: 0.6,
@@ -84,7 +82,6 @@ module.exports = {
   PROP_IDS,
   ACTION_IDS,
   AVATAR_HEIGHTS,
-  ENTRANCES,
   LIMITS,
   DEFAULT_SETTINGS,
   getTemplate,

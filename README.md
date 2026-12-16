@@ -4,7 +4,7 @@
 
 # Nudgi
 
-**A friendly desktop buddy that walks onto your screen and reminds you to drink water, stretch, call someone or take a break.**
+**A friendly desktop buddy that rides onto your screen and reminds you to drink water, stretch, call someone or take a break.**
 
 [![Latest release](https://img.shields.io/github/v/release/vraj-p8/nudgi?label=release&color=12B5D0)](https://github.com/vraj-p8/nudgi/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/vraj-p8/nudgi/total?color=22C55E)](https://github.com/vraj-p8/nudgi/releases)
@@ -17,7 +17,7 @@
 [Request a feature](https://github.com/vraj-p8/nudgi/issues/new?template=feature_request.yml) ·
 [Changelog](CHANGELOG.md)
 
-<img src="docs/images/nudgi-preview.webp" width="540" alt="A 3D avatar walks onto the desktop holding a bottle, asks “Hey, Vraj - did you drink water?”, drinks after YES and celebrates">
+<img src="docs/images/nudgi-preview.webp" width="860" alt="A 3D avatar rides onto the desktop on a red motorcycle, parks, takes off the helmet, asks “Hey, Vraj - did you drink water?”, drinks after YES, waves goodbye from the saddle and rides away">
 
 <sub>Shown with the author's own 3D avatar, imported locally. Nudgi ships with Kai; you can bring your own avatar too.</sub>
 
@@ -43,10 +43,10 @@
 
 ## About
 
-Desktop notifications are easy to ignore. Nudgi sends a small character instead. Your buddy walks in from the
-edge of the screen (or floats down with an umbrella, or peeks in), stands just above the taskbar and asks the
+Desktop notifications are easy to ignore. Nudgi sends a small character instead. Your buddy rides in from the
+edge of the screen on a red V-twin motorcycle, parks it, takes off the helmet, stands just above the taskbar and asks the
 question you wrote: *"Hey, Vraj - did you drink water?"*. Answer **YES** and it celebrates with you. Choose
-**Remind me later** and it walks off a little sad, then comes back after your snooze.
+**Remind me later** and it rides off a little sad, then comes back after your snooze.
 
 The buddy only ever says the text you configure. Everything runs locally on your PC.
 
@@ -61,12 +61,12 @@ The buddy only ever says the text you configure. Everything runs locally on your
 - **Flexible schedules.** Every N minutes or at fixed times, with active hours, weekdays, snooze length and a
   daily goal with a progress meter (for example 💧 5 / 8 today).
 - **Kai, a 3D buddy.** Adult proportions, a defined face and a short quiff, rigged in Blender and animated procedurally: profile walking, turning to face you, drinking,
-  cheering and throwing the umbrella. A 2D Kai takes over automatically if 3D graphics are unavailable.
+  cheering and riding a motorcycle. A 2D Kai takes over automatically if 3D graphics are unavailable.
 - **Your own avatar.** Import an Avaturn T-pose GLB with clear loading feedback and a live render check before
   selection. Failed imports restore your previous avatar. It walks, holds the bottle and reacts just like Kai.
-- **Personality without noise.** Your buddy looks toward your cursor, reacts to petting and pokes, has three entrance
-  styles, greets you, settles into a quiet waiting gesture, and waves goodbye. A rain cloud can appear if you keep
-  pressing "later" (it never adds words you did not write). Reduced motion replaces the umbrella drop with a calm walk.
+- **Personality without noise.** Your buddy looks toward your cursor, reacts to petting and pokes, arrives on a
+  motorcycle, greets you, settles into a quiet waiting gesture, and waves goodbye. A rain cloud can appear if you keep
+  pressing "later" (it never adds words you did not write). Reduced motion replaces the ride with a calm walk.
 - **Stays out of the way.** Click-through overlay that never steals focus, waits while you are away or the screen
   is locked, waits during Windows fullscreen apps and presentations, pause from the tray, summon with **Ctrl+Alt+B**.
 - **Customizable.** Buddy size, side of the screen, accent colour, bubble style, sounds, optional voice and
@@ -74,7 +74,7 @@ The buddy only ever says the text you configure. Everything runs locally on your
 
 ## Install
 
-1. Download **Nudgi Setup 1.3.0.exe** (or the portable EXE) from the
+1. Download **Nudgi Setup 1.4.0.exe** (or the portable EXE) from the
    [latest release](https://github.com/vraj-p8/nudgi/releases/latest).
 2. Run the installer and open **Nudgi** from the Start menu or the desktop shortcut.
 3. Kai introduces himself, then reminds you to drink water every 45 minutes until you change it.
@@ -133,14 +133,15 @@ End-to-end checks run the real app in an isolated profile under `output/`:
 .\node_modules\.bin\electron.cmd scripts/audit.cjs            # outcomes, stats, tray, hotkey, settings, validation
 .\node_modules\.bin\electron.cmd scripts/verify-home.cjs      # Home, demo isolation, quick setup, responsive layout
 .\node_modules\.bin\electron.cmd scripts/verify-focus.cjs     # actual Windows fullscreen hold and release
-.\node_modules\.bin\electron.cmd scripts/verify-desktop.cjs   # walk / drop / peek entrances and answers
-.\node_modules\.bin\electron.cmd scripts/verify-kai.cjs       # 2D Kai gait, landing and umbrella throw
+.\node_modules\.bin\electron.cmd scripts/verify-desktop.cjs   # three visits: yes, later and no answer
+.\node_modules\.bin\electron.cmd scripts/verify-kai.cjs       # 2D Kai gait, landing and bike fallback
 .\node_modules\.bin\electron.cmd scripts/verify-avatar.cjs    # 3D motion, props and avatar switching
 .\node_modules\.bin\electron.cmd scripts/verify-click.cjs     # real mouse: hover and click the bubble (moves your cursor)
 ```
 
 Set `NUDGE_TEST_MODEL` to a local GLB to include imported-avatar checks. To rebuild 3D Kai, run
-`blender --background --factory-startup --python scripts/build-kai.py` (Blender 5.2).
+`blender --background --factory-startup --python scripts/build-kai.py` (Blender 5.2); `scripts/build-bike.py` and
+`scripts/build-helmet.py` build the motorcycle and the helmet the same way. [How the ride works](docs/BIKE-ENTRANCE.md).
 
 <details>
 <summary><b>Project structure</b></summary>

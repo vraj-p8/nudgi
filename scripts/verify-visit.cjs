@@ -20,7 +20,6 @@ const config = sanitizeConfig({ settings: {
   userName: 'friend',
   launchAtLogin: false,
   hotkey: '',
-  entrance: 'walk',
   side: 'right',
   size: 'm',
   sound: false,
@@ -81,7 +80,7 @@ app.whenReady().then(async () => {
             rotations: { LeftForeArm: f.rig.rotations?.LeftForeArm, LeftHand: f.rig.rotations?.LeftHand,
               RightForeArm: f.rig.rotations?.RightForeArm, RightHand: f.rig.rotations?.RightHand } },
           arrival: el?.classList.contains('nb-arrival') || false, x: f.x });
-        if (window.__visitTrace.length < 4000) requestAnimationFrame(sample);
+        if (window.__visitTrace.length < 12000) requestAnimationFrame(sample);
       };
       requestAnimationFrame(sample);
       return true;
@@ -109,8 +108,8 @@ app.whenReady().then(async () => {
     const eventCount = (channel) => events.filter((entry) => entry.channel === channel).length;
 
     for (const scenario of [
-      { name: 'natural', reduced: false, entrance: 'walk', expectedEntrance: 'walk', side: 'right', size: 'm', waitForThink: true },
-      { name: 'reduced-drop', reduced: true, entrance: 'drop', expectedEntrance: 'walk', side: 'left', size: 's', waitForThink: false },
+      { name: 'natural', reduced: false, expectedEntrance: 'ride', side: 'right', size: 'm', waitForThink: true },
+      { name: 'reduced', reduced: true, expectedEntrance: 'walk', side: 'left', size: 's', waitForThink: false },
     ]) {
       await setReduced(scenario.reduced);
       await startTrace();
@@ -118,14 +117,12 @@ app.whenReady().then(async () => {
       const beforeDone = eventCount('done');
       const beganAt = Date.now();
       const launch = await run(settings, `
-        await nudge.updateSettings(${JSON.stringify({ entrance: scenario.entrance, side: scenario.side, size: scenario.size, autoDismissSec: 0 })});
+        await nudge.updateSettings(${JSON.stringify({ side: scenario.side, size: scenario.size, autoDismissSec: 0 })});
         const state = await nudge.getState();
         const reminder = state.reminders[0];
-        return { accepted: await nudge.testReminder(reminder), labels: [reminder.yesLabel, reminder.laterLabel],
-          entrance: state.settings.entrance };
+        return { accepted: await nudge.testReminder(reminder), labels: [reminder.yesLabel, reminder.laterLabel] };
       `);
       assert.ok(launch.accepted, `${scenario.name}: test reminder was not accepted`);
-      assert.equal(launch.entrance, scenario.entrance, `${scenario.name}: settings update did not reach the preview source`);
 
       const arrivalShot = scenario.reduced ? Promise.resolve() : until(
         () => run(overlay, 'return !!document.querySelector(".nb-avatar.nb-arrival")'),
@@ -141,20 +138,19 @@ app.whenReady().then(async () => {
       ).then(() => shot('natural-wave'));
       await until(() => run(overlay, `const f=(await import('./overlay.js')).inspectOverlay();
         const b=document.querySelector('.nbb-btn[data-outcome="yes"]');
-        return f.phase==='ask' && f.requestedEntrance===${JSON.stringify(scenario.entrance)} &&
+        return f.phase==='ask' &&
           document.querySelector('.nbb-bubble')?.dataset.state==='asking' && b && !b.classList.contains('nbb-pending')`),
       `${scenario.name}: answer buttons ready`, 30000);
       const askReadyMs = Date.now() - beganAt;
       const arrived = await run(overlay, `const f=(await import('./overlay.js')).inspectOverlay();
-        return { phase:f.phase, requestedEntrance:f.requestedEntrance, entrance:f.entrance, motion:f.motion,
+        return { phase:f.phase, entrance:f.entrance, motion:f.motion,
           avatarId:f.avatarId, is3D:f.is3D, ready:f.ready, ring:window.__arrivalSeen,
           buttons:[...document.querySelectorAll('.nbb-btn')].map(b=>b.textContent.trim()) };`);
       assert.equal(arrived.phase, 'ask');
-      assert.equal(arrived.requestedEntrance, scenario.entrance);
       assert.equal(arrived.entrance, scenario.expectedEntrance);
       assert.ok(arrived.buttons.length === 2 && arrived.buttons.every(Boolean), `${scenario.name}: configured answer labels missing`);
       assert.deepEqual(arrived.buttons, launch.labels, `${scenario.name}: answer labels changed from configured reminder words`);
-      assert.ok(askReadyMs < 12000, `${scenario.name}: answer controls were delayed ${askReadyMs}ms`);
+      assert.ok(askReadyMs < (scenario.reduced ? 12000 : 25000), `${scenario.name}: answer controls were delayed ${askReadyMs}ms`);
       if (avatarId === 'nova' || avatarId === 'me3d') {
         assert.equal(arrived.is3D, true, `${scenario.name}: expected a rendered 3D avatar`);
         assert.equal(arrived.ready, true, `${scenario.name}: 3D model was not ready when the question appeared`);
@@ -212,12 +208,11 @@ app.whenReady().then(async () => {
       const buttonReadyAt = await run(overlay, 'return performance.now()');
       const askToButtonsMs = Math.round(buttonReadyAt - (askSample?.t ?? buttonReadyAt));
       assert.ok(entryDurationMs != null && entryDurationMs > 0, `${scenario.name}: entry timing was not sampled`);
-      assert.ok(entryMotions.includes('walk-in'), `${scenario.name}: walk-in phase was not observed`);
       if (scenario.reduced) {
-        assert.ok(!entryMotions.some((motion) => ['canopy-descent', 'landing', 'umbrella-throw'].includes(motion)),
-          'reduced motion kept the requested drop flight/throw');
+        assert.ok(entryMotions.includes('walk-in') && !entryMotions.some((motion) => ['ride-in', 'park'].includes(motion)),
+          'reduced motion must walk, not ride');
       } else {
-        assert.ok(entryMotions.includes('edge-reveal'), 'natural walk missed its edge reveal');
+        assert.ok(entryMotions.includes('ride-in') && entryMotions.includes('park'), 'the visit did not ride in and park');
       }
       if (scenario.reduced) {
         assert.equal(arrived.ring, false, 'reduced motion still showed the arrival pulse');
@@ -239,29 +234,23 @@ app.whenReady().then(async () => {
       await run(overlay, 'document.querySelector(".nbb-btn[data-outcome=\\"yes\\"]").click()');
       await until(() => eventCount('respond') === beforeRespond + 1, `${scenario.name}: single response`);
       assert.equal(events.filter((entry) => entry.channel === 'respond').at(-1).value.outcome, 'yes');
-      if (!scenario.reduced) {
-        await until(() => run(overlay, 'return (await import("./overlay.js")).inspectOverlay().motion === "farewell-turn"'),
-          `${scenario.name}: farewell turn`, 15000);
-        await shot('natural-farewell-turn');
+      const farewell = scenario.reduced ? ['farewell-walk'] : ['remount', 'ride-off']; // the reduced turn is over in a frame
+      for (const motion of farewell) {
+        await until(() => run(overlay, `return (await import("./overlay.js")).inspectOverlay().motion === "${motion}"`),
+          `${scenario.name}: ${motion}`, 20000);
+        if (!scenario.reduced) await shot(`natural-${motion}`);
       }
-      await until(() => run(overlay, 'return (await import("./overlay.js")).inspectOverlay().motion === "farewell-walk"'),
-        `${scenario.name}: farewell walk`, 15000);
-      const phase = await run(overlay, 'return (await import("./overlay.js")).inspectOverlay().motion');
-      assert.equal(phase, 'farewell-walk');
       await until(() => eventCount('done') === beforeDone + 1, `${scenario.name}: single run completion`, 15000);
       assert.equal(eventCount('respond'), beforeRespond + 1, `${scenario.name}: duplicate response`);
       assert.equal(eventCount('done'), beforeDone + 1, `${scenario.name}: duplicate runDone`);
       const trace = await endTrace();
-      const turnSample = trace.find((sample) => sample.motion === 'farewell-turn');
-      const walkSample = turnSample && trace.find((sample) => sample.t > turnSample.t && sample.motion === 'farewell-walk');
-      const farewellTurnMs = walkSample ? Math.round(walkSample.t - turnSample.t) : null;
-      if (!scenario.reduced) assert.ok(farewellTurnMs >= 250 && farewellTurnMs < 1200,
-        `${scenario.name}: farewell turn timing was ${farewellTurnMs}ms`);
+      const farewellMotions = [...new Set(trace.filter((sample) => sample.phase === 'exit').map((sample) => sample.motion))];
+      assert.deepEqual(farewellMotions.filter((motion) => motion !== 'farewell-turn'), farewell);
       results.push({ ...scenario, askReadyMs, entryDurationMs, entranceObserved: arrived.entrance,
-        requestedEntranceObserved: arrived.requestedEntrance, entryMotions, arrivalPulseSeen: arrived.ring,
+        entryMotions, arrivalPulseSeen: arrived.ring,
         configuredButtons: arrived.buttons, responseCount: eventCount('respond') - beforeRespond,
-        doneCount: eventCount('done') - beforeDone, farewellWalkObserved: phase === 'farewell-walk',
-        farewellTurnMs, askToButtonsMs, modelReadyMs, entryTimeline: segmentSummary, wristDuringWave: wristSummary, traceSamples: trace.length });
+        doneCount: eventCount('done') - beforeDone, farewellMotions,
+        askToButtonsMs, modelReadyMs, entryTimeline: segmentSummary, wristDuringWave: wristSummary, traceSamples: trace.length });
       console.log(`${scenario.name.toUpperCase()} VISIT MOTION PASS`, JSON.stringify(results.at(-1)));
     }
 

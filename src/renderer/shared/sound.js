@@ -6,7 +6,11 @@
 //   import { sfx, speak } from '../shared/sound.js';
 //   sfx.enabled = settings.sound; sfx.volume = settings.volume;
 //   sfx.play('chime');                 // pop chime happy sad giggle step whoosh tap sparkle thunder
+//                                      // brake chirp launch starter kickstand clunk visor
 //   sfx.play('step', { pan: -0.4 });   // optional stereo position (-1 left .. 1 right)
+//   engine.update({ rpm: 0.4, pan });  // starts / steers the motorcycle (rpm 0.15 idle .. 1 pulling hard)
+//   engine.away(1500);                 // rides off into the distance
+//   engine.off();                      // the engine dies away
 //   await speak('Hey Vraj. Did you drink water?', { enabled: settings.voice, volume: settings.volume });
 
 const NOTE = {
@@ -313,6 +317,54 @@ const SOUNDS = {
     g.linearRampToValueAtTime(0.19, t + 0.68);
     g.exponentialRampToValueAtTime(0.0001, t + 2.3);
   },
+  // Bike slowing down: tyres and discs, more breath than squeal.
+  brake(t, p) {
+    noise(t, { dur: 0.8, freq: 2100, path: [[1500, 0.5], [900, 0.8]], q: 1.6, a: 0.12, peak: 0.05, pan: p, send: 0.12 });
+    noise(t, { kind: 'brown', dur: 0.7, type: 'lowpass', freq: 420, path: [[180, 0.7]], q: 0.7, a: 0.1, peak: 0.12, pan: p, send: 0 });
+  },
+  // Tyre catching on tarmac: a short, soft squeal over rubber hiss.
+  chirp(t, p) {
+    noise(t, { dur: 0.2, freq: 1250, path: [[820, 0.18]], q: 3.5, a: 0.012, peak: 0.3, pan: p, send: 0.12 });
+    tone(t, { freq: 990, to: 760, glide: 0.15, type: 'triangle', a: 0.015, d: 0.13, peak: 0.055, pan: p, send: 0.15, lowpass: 1800 });
+    tone(t, { freq: 1034, to: 788, glide: 0.15, type: 'triangle', a: 0.02, d: 0.11, peak: 0.038, pan: p, send: 0.15, lowpass: 1800 });
+  },
+  // Rear tyre spinning up from standstill: the squeal slides down as it hooks up, over a low push. `power` 1 .. 1.5.
+  launch(t, p, power) {
+    const d = 0.3 * power;
+    noise(t, { dur: d + 0.12, freq: 1150, path: [[1500, d * 0.4], [760, d + 0.1]], q: 3, a: 0.03, peak: 0.22 * power, pan: p, send: 0.12 });
+    tone(t, { freq: 720, to: 980, glide: d * 0.5, type: 'triangle', a: 0.04, hold: d * 0.4, d: d * 0.6, peak: 0.03 * power, pan: p, send: 0.15, lowpass: 1700 });
+    noise(t, { kind: 'brown', dur: d + 0.25, type: 'lowpass', freq: 260, path: [[120, d + 0.2]], q: 0.7, a: 0.05, peak: 0.16 * power, pan: p, send: 0 });
+  },
+  // Starter motor: the relay clicks, then three compression strokes drag the whine down (CRANK_S in all).
+  starter(t, p) {
+    noise(t, { dur: 0.02, freq: 1900, q: 0.8, a: 0.001, peak: 0.035, pan: p, send: 0.05 });
+    for (let i = 0; i < 3; i++) {
+      const at = t + 0.02 + i * 0.11;
+      tone(at, { freq: 236, to: 176, glide: 0.09, type: 'sawtooth', a: 0.02, d: 0.1, peak: 0.045, pan: p, send: 0.05, lowpass: 850 });
+      noise(at, { kind: 'brown', dur: 0.11, freq: 320, q: 0.9, a: 0.02, peak: 0.14, pan: p, send: 0.03 });
+    }
+  },
+  // Side stand swinging out: spring twang, then steel meeting its stop.
+  kickstand(t, p) {
+    tone(t, { freq: 880, to: 1240, glide: 0.06, type: 'triangle', a: 0.002, d: 0.07, peak: 0.025, pan: p, send: 0.15 });
+    const at = t + 0.11;
+    for (const [f, peak, d] of [[412, 0.035, 0.16], [1130, 0.018, 0.1], [2370, 0.008, 0.07]]) tone(at, { freq: f, a: 0.001, d, peak, pan: p, send: 0.2 });
+    tone(at, { freq: 130, to: 70, glide: 0.04, a: 0.002, d: 0.09, peak: 0.16, pan: p, send: 0.05 });
+    noise(at, { dur: 0.03, type: 'highpass', freq: 2600, q: 0.7, a: 0.001, peak: 0.035, pan: p, send: 0.1 });
+  },
+  // Padded helmet set down on the tank: a soft, low thud with a hint of hollow shell.
+  clunk(t, p) {
+    tone(t, { freq: 148, to: 92, glide: 0.05, a: 0.004, d: 0.13, peak: 0.2, pan: p, send: 0.1 });
+    tone(t, { freq: 310, to: 270, glide: 0.04, a: 0.003, d: 0.06, peak: 0.035, pan: p, send: 0.12 });
+    noise(t, { kind: 'brown', dur: 0.12, type: 'lowpass', freq: 620, q: 0.7, a: 0.006, peak: 0.14, pan: p, send: 0.06 });
+  },
+  // Visor snapping over its detent: two tiny hard-plastic clicks.
+  visor(t, p) {
+    for (const [at, peak] of [[0, 0.05], [0.038, 0.09]]) {
+      noise(t + at, { dur: 0.016, freq: 3300, q: 1.4, a: 0.0008, peak, pan: p, send: 0.08 });
+      tone(t + at, { freq: 1650, to: 1280, glide: 0.012, type: 'triangle', a: 0.0008, d: 0.022, peak: peak * 0.4, pan: p, send: 0.1 });
+    }
+  },
 };
 
 export const SFX_NAMES = Object.freeze(Object.keys(SOUNDS));
@@ -323,6 +375,7 @@ export const sfx = {
   },
   set enabled(v) {
     enabled = !!v;
+    if (!enabled) engine.off();
   },
   get volume() {
     return volume;
@@ -331,12 +384,12 @@ export const sfx = {
     volume = clamp(Number(v) || 0, 0, 1);
     if (bus) bus.gain.setTargetAtTime(level(), ctx.currentTime, 0.03);
   },
-  play(name, { pan = 0 } = {}) {
+  play(name, { pan = 0, power = 1 } = {}) {
     const build = SOUNDS[name];
     if (!enabled || volume <= 0 || !build) return;
     try {
       if (!context()) return;
-      build(ctx.currentTime + 0.01, clamp(Number(pan) || 0, -1, 1));
+      build(ctx.currentTime + 0.01, clamp(Number(pan) || 0, -1, 1), power);
     } catch (err) {
       console.warn('[sfx]', name, err);
     }
@@ -350,11 +403,111 @@ export const sfx = {
     try {
       ctx = off;
       ({ master: bus, send: room } = buildBus(off, level()));
-      build(0.01, 0);
+      build(0.01, 0, 1);
     } finally {
       [ctx, bus, room] = live;
     }
     return off.startRendering();
+  },
+};
+
+// ---- the bike's engine ------------------------------------------------------------------------
+// A mid-size 45 degree V-twin on one crankpin fires unevenly: 315 degrees apart, then 405. That limp is the whole character.
+// The loop holds a few engine cycles at idle (970 rpm); playbackRate revs it, a lowpass opens with the throttle.
+const IDLE_RPM = 970;
+const IDLE = 0.15; // what the rig reports while the engine ticks over
+const CRANK_S = 0.35;
+const CYCLES = 12;
+let motor = null;
+
+function motorBuffer() {
+  if (noiseCache.motor?.sampleRate === ctx.sampleRate) return noiseCache.motor;
+  const rate = ctx.sampleRate;
+  const cycle = (120 / IDLE_RPM) * rate; // two crank turns
+  const len = Math.round(cycle * CYCLES);
+  const buf = ctx.createBuffer(1, len, rate);
+  const d = buf.getChannelData(0);
+  const fire = (at, strength) => {
+    const body = rand(0.97, 1.03);
+    const n = Math.round(rate * 0.17);
+    let low = 0;
+    for (let i = 0; i < n; i++) {
+      const s = i / rate;
+      low += 0.16 * (Math.random() * 2 - 1 - low); // exhaust crackle, already dull
+      const attack = Math.min(1, s / 0.0025);
+      const v = Math.sin(2 * Math.PI * (63 * s - 0.32 * Math.exp(-s / 0.017)) * body) * Math.exp(-s / 0.036)
+        + 0.6 * Math.sin(2 * Math.PI * 127 * body * s) * Math.exp(-s / 0.022)
+        + 0.38 * Math.sin(2 * Math.PI * 221 * body * s) * Math.exp(-s / 0.016)
+        + 1.5 * low * Math.exp(-s / 0.022);
+      d[(Math.round(at) + i) % len] += attack * strength * v; // wraps, so the loop has no seam
+    }
+  };
+  for (let c = 0; c < CYCLES; c++) {
+    fire((c + rand(0, 0.012)) * cycle, rand(0.94, 1.06));
+    fire((c + 315 / 720 + rand(0, 0.012)) * cycle, rand(0.76, 0.88));
+  }
+  // Soft saturation adds the harmonics small speakers need to suggest the low end.
+  for (let i = 0; i < len; i++) d[i] = Math.tanh(d[i] * 1.5) * 0.7;
+  return (noiseCache.motor = buf);
+}
+
+export const engine = {
+  /**
+   * Starts the engine when it is not running and steers it; call it as often as the bike's state changes.
+   * When starting: `fade` = seconds to full level (a bike coming closer), `crank` = the starter motor turns it over first.
+   */
+  update({ rpm = IDLE, pan = 0, fade = 0.08, crank = false } = {}) {
+    if (!enabled || volume <= 0) return engine.off();
+    try {
+      if (!context()) return;
+      const t = ctx.currentTime;
+      const r = clamp(((Number(rpm) || 0) - IDLE) / (1 - IDLE), 0, 1);
+      const p = clamp(Number(pan) || 0, -1, 1);
+      if (!motor) {
+        const src = ctx.createBufferSource();
+        src.buffer = motorBuffer();
+        src.loop = true;
+        src.playbackRate.value = 0.7 + r * 2;
+        const tone = ctx.createBiquadFilter();
+        tone.type = 'lowpass';
+        tone.Q.value = 0.6;
+        tone.frequency.value = 300;
+        const amp = ctx.createGain();
+        amp.gain.value = 0;
+        const near = ctx.createGain();
+        near.gain.setValueAtTime(0, t);
+        near.gain.linearRampToValueAtTime(1, t + fade);
+        const out = output({ pan: p, send: 0.06, movable: true });
+        src.connect(tone).connect(amp).connect(near).connect(out.input);
+        src.start(t + (crank ? CRANK_S : 0));
+        if (crank) SOUNDS.starter(t, p);
+        release([src], [tone, amp, near, ...out.nodes]);
+        motor = { src, tone, amp, near, pan: out.panner.pan };
+      }
+      motor.src.playbackRate.setTargetAtTime(1 + r * 2.1, t, 0.03);
+      motor.tone.frequency.setTargetAtTime(470 + r * 1500, t, 0.04);
+      motor.amp.gain.setTargetAtTime(0.1 + r * 0.07, t, 0.05);
+      motor.pan.setTargetAtTime(p, t, 0.06);
+    } catch (err) {
+      console.warn('[sfx] engine', err);
+    }
+  },
+  /** The bike recedes over `ms`: quieter, and a touch lower in pitch (Doppler). */
+  away(ms) {
+    if (!motor) return;
+    const t = ctx.currentTime;
+    motor.near.gain.cancelAndHoldAtTime(t);
+    motor.near.gain.setTargetAtTime(0, t, ms / 3000);
+    motor.src.detune.setTargetAtTime(-150, t, ms / 5000);
+  },
+  off() {
+    if (!motor) return;
+    const { src, amp } = motor;
+    motor = null;
+    const t = ctx.currentTime;
+    src.playbackRate.setTargetAtTime(0.5, t, 0.14); // it stumbles as it dies
+    amp.gain.setTargetAtTime(0, t, 0.1);
+    src.stop(t + 0.8);
   },
 };
 
