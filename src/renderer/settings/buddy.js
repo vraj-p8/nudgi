@@ -142,7 +142,6 @@ export function mountBuddy(root, app) {
     for (const av of live.values()) av.destroy();
     live.clear();
   }
-  const onMove = (e) => live.forEach((av) => av.lookAt(e.clientX, e.clientY));
 
   // ---------- color ----------
   const colorInput = h('input', { type: 'color', 'aria-label': 'Custom color' });
@@ -203,12 +202,10 @@ export function mountBuddy(root, app) {
       active = true;
       render();
       if (!live.size) mountLive();
-      document.addEventListener('pointermove', onMove, { passive: true });
     },
     deactivate() {
       active = false;
       unmountLive();
-      document.removeEventListener('pointermove', onMove);
     },
   };
 }

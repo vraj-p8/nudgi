@@ -156,6 +156,10 @@ function cleanSetting(key, value, ctx) {
       return value === null ? null : cleanCustomAvatar(value, ctx);
     case 'size':
       return oneOf(value, Object.keys(D.AVATAR_HEIGHTS));
+    case 'avatarBuild':
+      return oneOf(value, ['natural', 'fuller', 'broad']);
+    case 'avatarTrousers':
+      return oneOf(value, ['natural', 'straight', 'baggy']);
     case 'side':
       return oneOf(value, SIDES);
     case 'bubbleStyle':

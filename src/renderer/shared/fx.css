@@ -54,32 +54,6 @@
   background: radial-gradient(circle at 45% 40%, rgba(236, 228, 218, 0.95), rgba(196, 184, 170, 0.7) 45%, rgba(196, 184, 170, 0) 72%);
 }
 
-/* Rain cloud (follower). The wrapper is centred on its left/top point. */
-.nb-fx-cloud { opacity: 1; }
-.nb-fx-cloud-body { position: relative; filter: drop-shadow(0 3px 5px rgba(30, 40, 60, 0.18)); }
-.nb-fx-rain {
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 62%;
-  height: 0;
-}
-.nb-fx-drop {
-  position: absolute;
-  top: 0;
-  border-radius: 50% 50% 50% 50% / 30% 30% 70% 70%;
-  background: linear-gradient(#BFE6FF, #4BA9F0);
-  opacity: 0;
-}
-.nb-fx-cloud.is-storm .nb-fx-drop { background: linear-gradient(#A9C7E6, #3F7FC2); }
-.nb-fx-bolt {
-  position: absolute;
-  left: 52%;
-  top: 58%;
-  opacity: 0;
-  filter: drop-shadow(0 0 6px rgba(255, 228, 92, 0.9));
-}
-
 /* Prop micro-animations (inside the avatar SVG). */
 .nb-avatar .nb-steam path {
   transform-box: fill-box;

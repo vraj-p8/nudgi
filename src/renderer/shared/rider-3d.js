@@ -548,7 +548,8 @@ export function makeGear(T, model, rest, palm) {
   );
   const boot = () => leather(T, { color: 0x0b0b0c, roughness: 0.5, cut: 'if (p.y > 0.265) discard;', creases: 0.8 });
   wear(pick(/shoe/i), boot(), 0.0035, () => true);
-  wear(pick(/avaturn_look|avaturn_body|outfit|kai_pants|kai_body.* kai_cuff$/i), boot(), 0.011, (n, c) => n.every((b) => /Leg|Foot/.test(b)) && c.y < 0.3);
+  // wide trousers fall over the boots, so those need no shaft
+  wear(pick(/avaturn_look|avaturn_body|outfit|kai_pants|kai_body.* kai_cuff$/i).filter((m) => !m.userData.looseTrousers), boot(), 0.011, (n, c) => n.every((b) => /Leg|Foot/.test(b)) && c.y < 0.3);
   // trims that would poke through the leather
   const under = pick(/kai_ankle|kai_body.* kai_cuff$|kai_string|kai_metal/i);
   return {

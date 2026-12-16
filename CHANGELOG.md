@@ -3,7 +3,19 @@
 All notable changes to Nudgi are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [1.4.1] - 2026-12-16
+
+### Added
+- Build setting for imported avatars: as imported, fuller or broad. It widens the body and clothes, never the face or hands.
+- Trousers setting for imported avatars: as imported, straight or baggy. It recuts the avatar's own trousers.
+
+### Changed
+- Getting off the bike and walking back to it now look natural: a pat on the helmet, full heel-to-toe steps with the hips,
+  chest and arms following, a hand through the hair, then a relaxed stance. A disappointed buddy keeps it plain.
+
+### Removed
+- The rain cloud, lightning and thunder after repeated "later" answers.
+- Buddies no longer turn their face toward the mouse pointer.
 
 ## [1.4.0] - 2026-12-16
 
@@ -107,6 +119,9 @@ All notable changes to Nudgi are documented here. The format follows
 First public Windows release: editable reminders with schedules, snooze and goals, Kai, local 3D avatar import,
 tray controls, summon hotkey, entrances, sounds and voice.
 
+[1.4.1]: https://github.com/vraj-p8/nudgi/compare/v1.4.0...v1.4.1
+[1.4.0]: https://github.com/vraj-p8/nudgi/compare/v1.3.0...v1.4.0
+[1.3.0]: https://github.com/vraj-p8/nudgi/compare/v1.2.2...v1.3.0
 [1.2.2]: https://github.com/vraj-p8/nudgi/compare/v1.2.1...v1.2.2
 [1.2.1]: https://github.com/vraj-p8/nudgi/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/vraj-p8/nudgi/compare/v1.1.2...v1.2.0

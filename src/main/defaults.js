@@ -43,6 +43,8 @@ const DEFAULT_SETTINGS = Object.freeze({
   avatarId: 'nova',
   avatarColor: null,
   customAvatar: null,
+  avatarBuild: 'natural', // body weight of an imported avatar: natural, fuller, broad
+  avatarTrousers: 'natural', // leg cut of an imported avatar: natural, straight, baggy
   size: 'm',
   side: 'right',
   bubbleStyle: 'comic',

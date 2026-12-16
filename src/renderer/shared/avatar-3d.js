@@ -31,6 +31,7 @@
 import { playFx } from './fx.js';
 import { createSmoke } from './smoke.js';
 import { BIKE_URL, HELMET_URL, chromeEnv, cloneBike, makeGear, paintName, readBike, readHelmet, rideShape, settleHelmet, twinShake, underHelmet } from './rider-3d.js';
+import { recutTrousers } from './trousers-3d.js';
 
 export const ME3D_ID = 'me3d';
 export const ME3D_INFO = Object.freeze({
@@ -229,7 +230,10 @@ function loadTemplate(modelUrl = MODEL_URL) {
     // Optional per-model metadata (glTF scene extras): { height, anchors: { name: { bone, p: [x, y, z] } } }.
     // Models without it (an imported Avaturn avatar) use the built-in defaults.
     const meta = gltf.scene.userData && gltf.scene.userData.nudgi ? gltf.scene.userData.nudgi : null;
-    return { scene: gltf.scene, rest: buildRest(gltf.scene), meta };
+    const rest = buildRest(gltf.scene);
+    recutTrousers(T, gltf.scene, /[?&]trousers=(\w+)/.exec(modelUrl)?.[1]);
+    addWeight(gltf.scene, BUILDS[/[?&]build=(\w+)/.exec(modelUrl)?.[1]] || 0);
+    return { scene: gltf.scene, rest, meta };
   })();
   templateP.catch((e) => {
     console.error('[avatar-3d] model failed to load', e);
@@ -319,6 +323,50 @@ const B = {
   upR: 'RightUpLeg', legR: 'RightLeg', footR: 'RightFoot', toeR: 'RightToeBase',
 };
 const FINGERS = ['Index', 'Middle', 'Ring', 'Pinky'];
+
+// Body build: extra girth per bone at amount 1, [sideways, front to back] for the torso, around the bone for limbs. Head, hands
+// and feet stay as imported, so the face and every grip are untouched.
+const BUILDS = { fuller: 1.5, broad: 2.4 };
+const GIRTH = {
+  Hips: [0.06, 0.09], Spine: [0.075, 0.13], Spine1: [0.07, 0.12], Spine2: [0.055, 0.08], Neck: [0.045, 0.045],
+  Arm: 0.08, ForeArm: 0.055, UpLeg: 0.085, Leg: 0.06,
+};
+/** Widens the skin around its bones through the inverse bind matrices: every garment follows and no joint moves. */
+function addWeight(scene, amount) {
+  if (!amount) return;
+  const seen = new Set();
+  scene.traverse((m) => {
+    if (!m.isSkinnedMesh || seen.has(m.skeleton.boneInverses)) return;
+    const { bones, boneInverses } = m.skeleton;
+    seen.add(boneInverses);
+    const at = {};
+    bones.forEach((b, i) => { at[b.name] = new T.Vector3().setFromMatrixPosition(boneInverses[i].clone().invert()); });
+    if (!at.Hips || !at.Head || !at.LeftArm || !at.RightArm) return;
+    const up = at.Head.clone().sub(at.Hips).normalize();
+    const side = at.LeftArm.clone().sub(at.RightArm).normalize();
+    const front = side.clone().cross(up).normalize();
+    const next = { Arm: 'ForeArm', ForeArm: 'Hand', UpLeg: 'Leg', Leg: 'Foot' };
+    bones.forEach((b, i) => {
+      const [, lr = '', part] = /^(Left|Right)?(\w+)$/.exec(b.name) || [];
+      const g = GIRTH[part];
+      if (!g) return;
+      // scale = identity + the extra girth along each widened direction
+      const grow = new T.Matrix4().identity();
+      const add = (v, k) => { const e = grow.elements; const a = v.toArray(); for (let c = 0; c < 3; c++) for (let r = 0; r < 3; r++) e[c * 4 + r] += k * amount * a[r] * a[c]; };
+      if (Array.isArray(g)) { add(side, g[0]); add(front, g[1]); }
+      else {
+        const end = at[lr + next[part]];
+        if (!end) return;
+        const axis = end.clone().sub(at[b.name]).normalize();
+        const u = new T.Vector3().crossVectors(axis, Math.abs(axis.dot(front)) < 0.9 ? front : up).normalize();
+        add(u, g);
+        add(new T.Vector3().crossVectors(axis, u), g);
+      }
+      const p = at[b.name];
+      boneInverses[i].multiply(new T.Matrix4().makeTranslation(p.x, p.y, p.z)).multiply(grow).multiply(new T.Matrix4().makeTranslation(-p.x, -p.y, -p.z));
+    });
+  });
+}
 
 function buildRest(scene) {
   scene.updateMatrixWorld(true);
@@ -1997,6 +2045,46 @@ class Avatar3D {
     this._holdTo('hand', 'L', { live }, sad ? 620 : 440, { arc: [near ? 0.06 : 0.02, 0, near ? 0.02 : 0.05], ease: 'inOutSine' });
   }
 
+  // See ctx.onCrown. Head and helmet are ellipsoids here, which is close enough for a glove.
+  _crownHold(what, side, at) {
+    const sg = side === 'L' ? 1 : -1;
+    const { along = 0, aside = 0, gap = 0 } = at();
+    const own = what === 'head';
+    const c = new T.Vector3();
+    const r = new T.Vector3();
+    const q = own ? this._A[B.head] : this._bikeObj.helmet.quaternion;
+    const { ear_l: l, ear_r: e, top } = this._anchorsM;
+    if (own) {
+      c.copy(l).add(e).multiplyScalar(0.5);
+      const up = top.distanceTo(c);
+      r.set(l.distanceTo(e) / 2 + 0.006, up - 0.045, up * 0.6);
+      c.add(new T.Vector3(0, 0.045, 0).applyQuaternion(q));
+    } else {
+      const s = this._helmetScale;
+      r.set(0.13 * s.x, 0.157 * s.y, 0.139 * s.z).subScalar(0.06); // the palm's own thickness
+      c.set(0, 0.092, 0).multiply(s).applyQuaternion(q).add(this._bikeObj.helmet.position);
+    }
+    const inv = q.clone().invert();
+    const arm = this._P[this._rest[`arm${side}`].a];
+    const d = new T.Vector3();
+    const fingers = new T.Vector3();
+    if (own) {
+      const [a, b] = [along * D2R, aside * D2R];
+      d.set(sg * Math.sin(b), Math.cos(b) * Math.cos(a), Math.cos(b) * Math.sin(a));
+      fingers.set(-sg * 0.55 * Math.cos(b), Math.cos(b) * Math.sin(a), -Math.cos(b) * Math.cos(a));
+    } else { // the side of the crown that faces his shoulder
+      d.copy(arm).sub(c).setY(0).normalize().multiplyScalar(0.5).add(_Y).applyQuaternion(inv);
+      fingers.copy(c).sub(arm).setY(0).applyQuaternion(inv);
+    }
+    const p = d.clone().multiplyScalar(1 / Math.hypot(d.x / r.x, d.y / r.y, d.z / r.z));
+    const n = p.clone().divide(r).divide(r).normalize();
+    p.addScaledVector(n, gap).applyQuaternion(q).add(c);
+    n.applyQuaternion(q);
+    fingers.applyQuaternion(q).addScaledVector(n, -fingers.dot(n)).normalize();
+    const palm = n.clone().negate();
+    return { model: true, p: p.toArray(), palm: palm.toArray(), axis: palm.clone().cross(fingers).multiplyScalar(sg).toArray() };
+  }
+
   // Smoke from a point on the bike (world metres); speeds in m/s, sizes in m, vx along the ride direction.
   _smokeFrom(point, { vx = 0, vy = 0, size = 0.08, grow = 0.3, spread = 0.03, ...o }) {
     const px = this._k * (this._camD / (this._camD - BIKE_Z));
@@ -2666,7 +2754,7 @@ class Avatar3D {
       eulerQ(A[footN], psi, yawOut + F.hipYaw * 0.3 * (1 - w), 0);
       if (hold) A[footN].slerp(hold.q, fw);
       const toeBend = psi > 0 ? -psi * 0.85 * (1 - fw) : 0;
-      this._chain(toeN, eulerQ(_q1, toeBend, 0, 0));
+      this._chain(toeN, eulerQ(_q1, toeBend + (hold?.toe || 0) * fw, 0, 0));
       this._footG[side].set(gx, gy, gz);
       this._footPitch[side] = psi;
     }
@@ -2942,12 +3030,13 @@ class Avatar3D {
         const times = pts.map((w) => w.t);
         const track = (key, size) => pts.map((w) => new T.Vector3().fromArray(size ? [w[key[0]], w[key[1]], 0] : w[key]));
         const pos = track('p');
-        const ang = track(['psi', 'yaw'], 2);
+        const ang = pts.map((w) => new T.Vector3(w.psi, w.yaw, w.toe || 0));
         const pole = track('pole');
         const path = (t) => {
           const u = e(t);
           const a = catmull(ang, times, u, new T.Vector3());
-          return self._evalSpecHold('foot', side, { p: catmull(pos, times, u, new T.Vector3()).toArray(), psi: a.x, yaw: a.y, pole: catmull(pole, times, u, new T.Vector3()).toArray() });
+          const at = self._evalSpecHold('foot', side, { p: catmull(pos, times, u, new T.Vector3()).toArray(), psi: a.x, yaw: a.y, pole: catmull(pole, times, u, new T.Vector3()).toArray() });
+          return Object.assign(at, { toe: a.z });
         };
         return ctx.hold('foot', side, { path }, ms);
       },
@@ -2985,8 +3074,64 @@ class Avatar3D {
         if (self._bike) self._waveBye(sad, secs);
         return ctx.wait(secs * 1000);
       },
+      // channels follow fn(seconds) exactly: the target leads by what their springs would lag
+      track(fns, ms = 160) {
+        guard();
+        const t0 = self._clock;
+        const h = 0.016;
+        for (const [k, fn] of Object.entries(fns)) {
+          const tau = CH[k][1];
+          const goal = () => {
+            const t = self._clock - t0;
+            const [a, b, d] = [fn(t - h), fn(t), fn(t + h)];
+            return b + (tau * (d - a)) / (2 * h) + (tau * tau * (a - 2 * b + d)) / (4 * h * h);
+          };
+          const s = self._S[k];
+          s.act = { from: s.v, to: goal, t0, dur: ms / 1000, ease: EASE3D.inOutSine, release: false };
+          token.touched.add(k);
+        }
+      },
+      // a foot's way to its next spot in the ground frame, rolling off the toes and landing on the heel; t 0.86 is the heel strike
+      stride(side, from, to, ms, { via = 0, lift = 1 } = {}) {
+        const { ballOff, heelOff } = self._rest;
+        const roll = (s, psi) => { // turned about the ball (heel up) or the heel (toes up), which stays where it is
+          const r = psi * D2R;
+          const z = psi > 0 ? ballOff.z : heelOff.z;
+          const back = z * (1 - Math.cos(r));
+          const yaw = s.yaw * D2R;
+          return { p: [s.p[0] + Math.sin(yaw) * back, z * Math.sin(r), s.p[2] + Math.cos(yaw) * back], psi, yaw: s.yaw };
+        };
+        const pole = (yaw) => [Math.sin(yaw * D2R), 0, Math.cos(yaw * D2R)];
+        const mix = (u, y, psi, out) => ({
+          p: [lerp(from.p[0], to.p[0], u) + via * out, y * lift, lerp(from.p[2], to.p[2], u)], psi: psi * lift, yaw: lerp(from.yaw, to.yaw, u), toe: 0,
+        });
+        const clear = roll(from, 43 * lift); // the toes leave the floor before they travel
+        clear.p[1] += 0.016 * lift;
+        const pts = [
+          { t: 0, ...roll(from, 0) },
+          { t: 0.1, ...roll(from, 9 * lift), toe: -8 * lift },
+          { t: 0.2, ...roll(from, 27 * lift), toe: -24 * lift },
+          { t: 0.26, ...roll(from, 38 * lift), toe: -24 * lift },
+          { t: 0.29, ...clear, toe: -22 * lift },
+          { t: 0.36, ...mix(0.16, 0.135, 44, 0.45), toe: -10 * lift },
+          { t: 0.58, ...mix(0.58, 0.125, 22, 1) },
+          { t: 0.76, ...mix(0.93, 0.05, -6, 0.35) },
+          { t: 0.86, ...roll(to, -15 * lift) },
+          { t: 1, ...roll(to, 0) },
+        ].map((w) => ({ ...w, pole: pole(w.yaw) }));
+        ctx.wait(ms * 0.86).then(() => self._emit('step', { foot: side }), () => {});
+        return ctx.swing(side, pts, ms, (t) => t);
+      },
+      // a palm on the crown of his own head or of the helmet; along: deg from the top to the front, gap: metres of air under it
+      onCrown: (what, side, at) => ({ live: () => self._crownHold(what, side, at) }),
+      // the hip he stands on until he next shifts his weight
+      restOn(side) { Object.assign(self._weight, { side: side === 'L' ? 1 : -1, t: 7 }); },
       mode(m) { if (self._bike) self._bike.mode = m; },
-      face(f) { self._facing = f; },
+      // amt: how far he is turned that way already
+      face(f, amt) {
+        self._facing = f;
+        if (amt !== undefined) Object.assign(self._S.facingAmt, { v: amt, vel: 0 });
+      },
       beside: () => self._besideBike(),
       groundSpot: (side, leaning) => self._groundSpot(side, leaning),
       // where a foot goes on the way from the saddle's side (0) to the waiting spot (1)
@@ -3160,6 +3305,63 @@ async function flipVisor(c, open) {
   }
   c.hold('hand', 'L', { grip: true }, 480, { arc: [0.1, 0, 0.1], ease: 'inOutSine' });
   c.to({ barL: 1, openL: 0 }, 460, 'in');
+}
+
+// A smooth curve through [seconds, value] keys.
+function curve(keys) {
+  const at = keys.map((k) => k[0]);
+  const pts = keys.map((k) => new T.Vector3(k[1], 0, 0));
+  return (t) => catmull(pts, at, t, new T.Vector3()).x;
+}
+
+/*
+ * The body of a few strides between bike and spot, on top of planted feet. strikes: [seconds, side] of every heel strike,
+ * turn: degrees from the riding direction toward the viewer over time. The pelvis goes first, chest, arms, forearms, hands
+ * and head follow one after the other; everything fades in with the first stride and out after the last.
+ */
+function strut(c, { strikes, turn, stoop, dip, amp = 1, arms = 'LR', look }) {
+  const { near } = c.bike();
+  const sg = (side) => ((side === 'L') === near > 0 ? 1 : -1); // + is the viewer's side
+  const [first, last] = [strikes[0][0], strikes.at(-1)[0]];
+  const fade = (t) => smooth((t - first + 0.5) / 0.45) * (1 - smooth((t - last - 0.05) / 0.5));
+  // which foot is ahead (g) and which one carries him (w), -1..1
+  const g = curve([[first - 0.5, -0.6 * sg(strikes[0][1])], ...strikes.map(([t, s]) => [t, sg(s)]), [last + 0.4, 0]]);
+  const w = (t) => strikes.reduce((v, [at, s]) => lerp(v, sg(s), smooth((t - at + 0.05) / 0.26)), -sg(strikes[0][1]));
+  const G = (t) => g(t) * fade(t) * amp;
+  const W = (t) => w(t) * fade(t) * amp;
+  const rel = (t) => 90 - turn(t);
+  const on = {
+    facingAmt: (t) => rel(t + 0.2) / 90, // the body's own yaw spring trails by 0.2 s
+    hipX: (t) => near * 0.034 * W(t),
+    hipRoll: (t) => near * 5.5 * W(t - 0.03),
+    hipYaw: (t) => -near * 8 * G(t),
+    hipY: (t) => dip(t) - 0.016 * Math.abs(G(t)) ** 1.5,
+    spinePitch: stoop,
+    spineRoll: (t) => -near * 5 * W(t - 0.08),
+    spineYaw: (t) => near * (8 * G(t - 0.07) + 0.06 * rel(t)),
+    chestYaw: (t) => near * (6 * G(t - 0.1) + 0.08 * rel(t)),
+    chestRoll: (t) => -near * 1.5 * W(t - 0.12),
+    neckYaw: (t) => near * look(t) * 0.36 * rel(t),
+    headYaw: (t) => near * (look(t) * 0.46 * rel(t) - 5 * G(t - 0.13)),
+    headRoll: (t) => near * 1.8 * W(t - 0.16),
+  };
+  for (const side of arms) {
+    const x = side === 'L' ? 1 : -1;
+    const swing = (t) => (6 - 18 * sg(side) * G(t - 0.1)) * D2R; // 24 deg to the front, 12 to the back, against the leg
+    const reach = (t) => 0.472 - 0.045 * smooth((swing(t - 0.07) / D2R - 2) / 20); // the elbow folds late on the way up
+    Object.assign(on, {
+      [`h${side}x`]: (t) => x * (0.112 - 0.02 * Math.max(0, Math.sin(swing(t)))),
+      [`h${side}y`]: (t) => -reach(t) * Math.cos(swing(t)),
+      [`h${side}z`]: (t) => reach(t) * Math.sin(swing(t)) + 0.02,
+      [`w${side}f`]: (t) => 9 * sg(side) * G(t - 0.22), // hands trail
+    });
+  }
+  c.track(on, 260);
+}
+
+// A foot beside the parked bike: metres from the saddle toward the tail, the scene's z, degrees turned toward the viewer.
+function walkSpot({ near }, back, z, turn) {
+  return { p: [near * (z - BIKE_Z), 0, -back], yaw: near * turn };
 }
 
 // ------------------------------------------------------------------------------------------------- actions
@@ -3352,24 +3554,69 @@ const ACTIONS3D = {
     c.to({ hipRoll: 0, spineRoll: 0, hipPitch: 0, hipY: -0.045, hipYaw: 0, spinePitch: 8, chestPitch: 0, headPitch: 2 }, 480, 'inOut');
     c.to({ [`hw${N}`]: 0 }, 460, 'inOut');
     c.to({ [`bar${N}`]: 0 }, 160);
-    await c.wait(540);
+    const sad = c.mood === 'sad';
+    await c.wait(210);
+    const pat = !!B.tpl.helmet && !sad;
+    if (pat) { // two pats on the helmet: nice ride
+      const tap = curve([[0.42, 0], [0.51, 0.045], [0.6, 0]]);
+      const from = c.t();
+      c.to({ [`open${X}`]: 0.35 }, 200);
+      c.grab(X, c.onCrown('helmet', X, () => ({ gap: tap(c.t() - from) })), 420, { arc: [0, 0.06, 0], ease: 'inOutSine' });
+      c.wait(690).then(() => c.to({ [`hw${X}`]: 0 }, 300, 'inOutSine')).catch(() => {});
+    }
+    await c.wait(330);
     c.emit('step', { foot: X });
-    // three planted steps that also turn the body toward the user
+    // a relaxed walk round to his spot: the near foot opens out, the far one comes past it, the near one closes up
+    const t0 = c.t();
     const end = c.beside();
-    c.drive({ rootX: end.x, rootZ: end.z, steer: STEER_LOCK }, 1010, 'inOutSine');
-    c.to({ facingAmt: 0 }, 950, 'inOutSine');
-    c.to({ hipY: -0.04, spinePitch: 2, headPitch: 0, neckPitch: 0, hRx: -0.12, hRy: -0.47, hRz: -0.07, pRx: -0.38, pRy: -0.05, pRz: -1 }, 420, 'inOut');
-    await c.hold('foot', N, c.stepSpot(N, 0.5), 320, { arc: [0, 0.075, 0] });
-    c.emit('step', { foot: N });
-    await c.hold('foot', X, c.stepSpot(X, 1), 440, { arc: [0, 0.08, 0] });
-    c.emit('step', { foot: X });
-    c.to({ hipY: 0, hRx: -0.07, hRy: -0.235, hRz: 0.27, pRx: -0.55, pRy: -1, pRz: -0.4, aTilt: -7, aRoll: 5, propVis: 1 }, 520, 'inOut');
-    await c.hold('foot', N, c.stepSpot(N, 1), 290, { arc: [0, 0.06, 0] });
-    c.emit('step', { foot: N });
+    const [out, past] = [walkSpot(B, 0.44, -0.1, 122), walkSpot(B, 0.62, -0.008, 84)];
+    strut(c, {
+      strikes: [[0.68, N], [1.15, X], [1.62, N]],
+      turn: curve([[0.08, 0], [0.64, 106], [1, 130], [1.75, 90]]),
+      look: curve([[-0.05, 0.1], [0.4, 1]]),
+      stoop: curve([[0, 17], [0.3, 14], [0.75, 3], [1.7, 1]]),
+      dip: curve([[0, -0.055], [0.4, -0.03], [1.5, -0.022], [1.85, 0]]),
+      amp: sad ? 0.55 : 1,
+    });
+    c.to({ chestPitch: -2, neckPitch: 0, headPitch: 1, pRx: -0.38, pRy: -0.05, pRz: -1, pLx: 0.38, pLy: -0.05, pLz: -1 }, 420, 'inOut');
+    c.drive({ steer: STEER_LOCK }, 900, 'inOutSine');
+    c.drive({ rootZ: end.z }, 1350, 'inOutSine');
+    c.drive({ rootX: end.x }, 1640, (u) => EASE3D.inOutSine(clamp((u - 0.06) / 0.94, 0, 1)));
+    await c.wait(200);
+    c.stride(N, { p: [near * 0.5, 0, -0.09], yaw: near * 10 }, out, 560, { via: near * 0.03 });
+    await c.wait(380);
+    c.stride(X, { p: [near * 0.37, 0, -0.22], yaw: 0 }, past, 660, { via: near * 0.13 });
+    await c.wait(50);
+    if (!sad) { // helmet hair: the left hand combs it back as he arrives, the right one has the bottle to fetch
+      const comb = curve([[0.46, 0], [0.92, 1]]);
+      const from = c.t();
+      const at = () => { const u = comb(c.t() - from); return { along: lerp(48, -12, u), aside: lerp(14, 42, u), gap: 0.012 }; };
+      c.to({ openL: 0.4, pLx: 0.7, pLy: -1, pLz: -0.2 }, 160, 'inOut');
+      c.wait(200).then(() => c.to({ pLx: 1, pLy: -0.6, pLz: 0.1 }, 300, 'inOut')).catch(() => {});
+      c.grab('L', c.onCrown('head', 'L', at), 540, { arc: near > 0 ? [0.02, 0.02, -0.17] : [-0.1, 0, 0.02], ease: 'inOutSine' });
+      // and down past the shoulder, in front of the body
+      c.wait(880).then(() => {
+        c.to({ hwL: 0, openL: 0 }, 280, 'inOutSine');
+        c.track({
+          hLx: curve([[0, 0.02], [0.2, 0.13], [0.42, 0.13], [0.8, 0.1]]),
+          hLy: curve([[0, 0.28], [0.2, 0.1], [0.42, -0.24], [0.8, -0.465]]),
+          hLz: curve([[0, 0.1], [0.2, 0.2], [0.42, 0.2], [0.8, 0.075]]),
+          pLx: curve([[0, 1], [0.2, 0.6], [0.42, 0.35], [0.8, 0.38]]),
+          pLy: curve([[0, -0.6], [0.2, -1], [0.42, -0.7], [0.8, -0.05]]),
+          pLz: curve([[0, 0], [0.2, -0.3], [0.42, -0.9], [0.8, -1]]),
+        }, 30);
+      }).catch(() => {});
+    }
+    await c.wait(430);
+    c.stride(N, out, walkSpot(B, 0.82, -0.008, 97), 650, { via: -near * 0.07, lift: 0.85 });
+    await c.wait(360);
+    c.to({ hRx: -0.07, hRy: -0.235, hRz: 0.27, pRx: -0.55, pRy: -1, pRz: -0.4, aTilt: -7, aRoll: 5, propVis: 1 }, 520, 'inOut');
+    await c.wait(330);
     c.face(0);
     c.to({ facingAmt: 1 }, 0);
     c.to({ fwL: 0, fwR: 0 }, 140);
     c.mode('parked');
+    c.restOn(X);
     c.pose('present', 420);
     await c.wait(60);
   },
@@ -3381,6 +3628,7 @@ const ACTIONS3D = {
     const { near } = B;
     const N = near > 0 ? 'L' : 'R';
     const X = near > 0 ? 'R' : 'L';
+    const sad = c.mood === 'sad';
     c.ownHead();
     c.mode('riding');
     c.hold('foot', 'L', c.stepSpot('L', 1), 0);
@@ -3389,22 +3637,39 @@ const ACTIONS3D = {
     c.to({ fwL: 1, fwR: 1 }, 110);
     c.to({ turnC: 0 }, 160);
     c.to({ hRx: -0.12, hRy: -0.46, hRz: -0.06, pRx: -0.38, pRy: -0.05, pRz: -1, aTilt: 0, aRoll: 0, hLx: 0.1, hLy: -0.45, hLz: 0.07 }, 320, 'inOut');
-    await c.wait(170);
-    c.to({ propVis: 0 }, 150);
-    c.to({ hipY: -0.045 }, 260, 'inOut');
-    c.face(B.dir);
-    c.to({ facingAmt: 1 }, 900, 'inOutSine');
-    c.drive({ rootX: -B.dir * 0.2, rootZ: BIKE_Z + 0.47 }, 940, 'inOutSine');
-    await c.hold('foot', X, c.stepSpot(X, 0.45), 380, { arc: [0, 0.07, 0] });
-    c.emit('step', { foot: X });
-    await c.hold('foot', N, { p: [near * 0.5, 0, -0.09], yaw: near * 10, pole: [near * 0.3, 0, 1] }, 460, { arc: [0, 0.07, 0] });
-    c.emit('step', { foot: N });
+    c.to({ propVis: 0 }, 220);
+    // the same walk the other way: the far foot turns him to the bike, the near one takes him to the bars
+    const [turned, atBars, push] = [walkSpot(B, 0.37, -0.17, 24), { p: [near * 0.5, 0, -0.09], yaw: near * 10 }, { p: SWING_OFF(near).at(-1).p, yaw: 0 }];
+    c.face(B.dir, 0);
+    strut(c, {
+      strikes: [[0.5, X], [0.96, N], [1.29, X]],
+      turn: curve([[0.05, 90], [0.55, 34], [1, 0]]),
+      look: curve([[0, 1], [0.5, 0.3], [0.85, 0]]),
+      stoop: curve([[0, 1], [0.6, sad ? 7 : 3], [0.95, 11], [1.4, near > 0 ? 23 : 29]]),
+      dip: curve([[0, 0], [0.25, -0.03], [0.9, -0.03], [1.4, -0.05]]),
+      amp: sad ? 0.5 : 1,
+    });
+    c.drive({ rootZ: BIKE_Z + 0.47 }, 1000, 'inOutSine');
+    c.drive({ rootX: -B.dir * 0.08 }, 1400, 'inOutSine');
+    await c.wait(90);
+    c.stride(X, walkSpot(B, 0.62, -0.008, 83), turned, 480, { lift: 0.9 });
+    await c.wait(340);
+    c.stride(N, walkSpot(B, 0.82, -0.008, 97), atBars, 620, { via: near * 0.05 });
+    await c.wait(290);
+    if (B.tpl.helmet && !sad) { // a tap on the helmet: let's go
+      const tap = curve([[0.42, 0], [0.5, 0.045], [0.58, 0]]);
+      const from = c.t();
+      c.grab(X, c.onCrown('helmet', X, () => ({ gap: tap(c.t() - from) })), 420, { arc: [0, 0.07, 0], ease: 'inOutSine' });
+      c.wait(640).then(() => c.to({ [`hw${X}`]: 0 }, 300, 'inOutSine')).catch(() => {});
+    }
+    await c.wait(120);
     c.grab(N, { grip: true }, 860, { arc: [near * 0.05, 0.06, 0], ease: 'inOutSine' });
     c.to({ [`bar${N}`]: 1 }, 800, 'in');
-    c.to({ spinePitch: 23, headPitch: -10, hipY: -0.05 }, 420, 'inOut');
-    c.drive({ steer: 5, rootX: -B.dir * 0.08 }, 400, 'inOut');
-    await c.hold('foot', X, { p: SWING_OFF(near).at(-1).p, yaw: 0 }, 360, { arc: [0, 0.05, 0] });
-    await c.wait(30);
+    await c.wait(70);
+    c.stride(X, turned, push, 440, { lift: 0.75 });
+    c.drive({ steer: 5 }, 400, 'inOut');
+    c.to({ headPitch: -10 }, 420, 'inOut');
+    await c.wait(480);
     // far leg up and over, down into the saddle
     c.swing(X, SWING_OFF(near).map((w) => ({ ...w, t: 1 - w.t })).reverse(), 1030, 'inOutSine');
     c.to({ hipRoll: -near * 19, spineRoll: near * 9, hipPitch: 12, hipY: -0.02, spinePitch: 24, hipYaw: -near * 16, headPitch: -8 }, 400, 'inOut');
@@ -3444,7 +3709,6 @@ const ACTIONS3D = {
     await c.hold('foot', 'L', { p: [0.29, 0.09, kick[0].z - 0.14], psi: 14, pole: [0.5, 0.2, 1] }, 190);
     c.hold('foot', 'L', c.groundSpot('L'), 240);
     // a look at the viewer and a wave goodbye, then visor down, eyes on the road and a handful of throttle
-    const sad = c.mood === 'sad';
     c.to({ headYaw: near * (sad ? 30 : 42), neckYaw: near * (sad ? 20 : 28), headPitch: sad ? 2 : -5, spineYaw: near * 6 }, 330, 'inOutSine');
     await c.wait(120);
     await c.waveBye(sad, sad ? 1.7 : 1.6);

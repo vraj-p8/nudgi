@@ -83,9 +83,6 @@ export function createPreview(stageEl, app, getDraft) {
   }
   bubble.onAnswer((o) => (o === 'yes' || o === 'later') && answer(o));
 
-  const onMove = (e) => av.lookAt(e.clientX, e.clientY);
-  document.addEventListener('pointermove', onMove, { passive: true });
-
   const refresh = debounce(() => {
     if (mode === 'ask') showAsk({ instant: true });
   }, 220);
@@ -122,7 +119,6 @@ export function createPreview(stageEl, app, getDraft) {
       seq++;
       refresh.cancel();
       ro.disconnect();
-      document.removeEventListener('pointermove', onMove);
       bubble.destroy();
       av.destroy();
       stage.remove();

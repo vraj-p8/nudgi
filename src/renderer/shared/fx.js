@@ -1,18 +1,17 @@
-// Particle / overlay effects around an avatar (hearts, sparkles, rain cloud, confetti, ...).
+// Particle / overlay effects around an avatar (hearts, sparkles, confetti, ...).
 // Pure DOM + Web Animations API (compositor-friendly transforms/opacity). Styles live in fx.css.
 //
 // Called by the engine as playFx(ctx, name, opts) where ctx provides:
 //   world / local      layers: `world` sits in the host (particles stay where they were emitted),
-//                      `local` is inside the avatar element (followers such as the rain cloud move with the buddy)
+//                      `local` is inside the avatar element (followers move with the buddy)
 //   anchorWorld(n) / anchorLocal(n)   -> {x, y} px of a named anchor in that layer
 //   width, height, k   avatar box in px and size factor (k = height / 250)
 //   track(anim)        registers a WAAPI animation so slow-motion (timeScale) applies to it
 //   after(ms, fn)      timer on the avatar clock (honours timeScale), returns a cancel function
 //   setBlush(v, ms)    drives the avatar's own blush part
-//   emit(name, data)   avatar event (e.g. 'flash' for storm lightning)
 // Every effect returns a handle { stop(), done } and removes its nodes when finished.
 
-export const FX = ['hearts', 'sparkles', 'raincloud', 'storm', 'confetti', 'dust', 'sweat', 'zzz', 'blush',
+export const FX = ['hearts', 'sparkles', 'confetti', 'dust', 'sweat', 'zzz', 'blush',
   'exclaim', 'question', 'notes', 'puff', 'bubbles'];
 
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -58,22 +57,6 @@ const heartSvg = (s, hue, id = uid()) =>
 const sparkleSvg = (s, color) =>
   `<svg width="${s}" height="${s}" viewBox="-12 -12 24 24"><path d="M0 -11 C1.2 -3.4 3.4 -1.2 11 0 C3.4 1.2 1.2 3.4 0 11 C-1.2 3.4 -3.4 1.2 -11 0 C-3.4 -1.2 -1.2 -3.4 0 -11Z" fill="${color}"/>` +
   `<circle r="2.2" fill="#fff" opacity=".9"/></svg>`;
-
-const cloudSvg = (w, storm, id = uid()) => {
-  const top = storm ? '#8792A6' : '#E4E9F1';
-  const bot = storm ? '#4F5869' : '#AEB8C8';
-  const face = storm ? '#2E3442' : '#7C889C';
-  return `<svg width="${w}" height="${w * 0.56}" viewBox="0 0 120 67"><defs><linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1">` +
-    `<stop offset="0" stop-color="${top}"/><stop offset="1" stop-color="${bot}"/></linearGradient></defs>` +
-    `<ellipse cx="60" cy="61" rx="44" ry="4" fill="#000" opacity=".08"/>` +
-    `<path d="M24 56 C10 56 6 42 16 36 C14 24 28 16 38 22 C42 8 64 4 72 18 C80 10 98 14 98 28 C110 28 114 42 106 50 C104 54 100 56 96 56 Z" fill="url(#${id})"/>` +
-    `<path d="M30 30 C33 22 41 21 45 25 M70 20 C74 15 82 15 85 20" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" opacity="${storm ? 0.22 : 0.7}"/>` +
-    `<path d="M48 40 q3 2.6 6 0 M66 40 q3 2.6 6 0" fill="none" stroke="${face}" stroke-width="2.2" stroke-linecap="round"/>` +
-    `<path d="M56 48 q4 -2.4 8 0" fill="none" stroke="${face}" stroke-width="2" stroke-linecap="round"/></svg>`;
-};
-
-const boltSvg = (s) =>
-  `<svg width="${s * 0.6}" height="${s}" viewBox="0 0 30 50"><path d="M18 1 L4 28 H14 L9 49 L27 18 H16 L22 1 Z" fill="#FFE45C" stroke="#FFF7C2" stroke-width="2" stroke-linejoin="round"/></svg>`;
 
 const dropSvg = (s, a = '#9EDBFF', b = '#3FA9F5', id = uid()) =>
   `<svg width="${s}" height="${s * 1.35}" viewBox="0 0 20 27"><defs><linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1">` +
@@ -144,14 +127,6 @@ const EFFECTS = {
       ], { duration: rand(620, 900), delay: rand(0, 700), easing: 'cubic-bezier(.3,.8,.4,1)' }));
     }
     return group(parts);
-  },
-
-  raincloud(ctx, o) {
-    return cloud(ctx, o, false);
-  },
-
-  storm(ctx, o) {
-    return cloud(ctx, o, true);
   },
 
   confetti(ctx, o) {
@@ -337,84 +312,6 @@ function popSign(ctx, o, ch, color) {
     { transform: `${C} scale(1) rotate(2deg)`, opacity: 1, offset: 0.75 },
     { transform: `${C} translateY(${-10 * ctx.k}px) scale(.8) rotate(0deg)`, opacity: 0 },
   ], { duration: o.duration ?? 1200, easing: 'ease-out' })]);
-}
-
-// Rain cloud that hovers above the head and follows the buddy (local layer). `storm` adds lightning flicker.
-function cloud(ctx, o, storm) {
-  const a = ctx.anchorLocal('top');
-  const w = 112 * ctx.k;
-  const wrap = node(`nb-fx-cloud${storm ? ' is-storm' : ''}`, '', a.x, a.y - 30 * ctx.k);
-  const body = document.createElement('div');
-  body.className = 'nb-fx-cloud-body';
-  body.innerHTML = cloudSvg(w, storm);
-  const rain = document.createElement('div');
-  rain.className = 'nb-fx-rain';
-  wrap.append(rain, body);
-  ctx.local.appendChild(wrap);
-  const anims = [];
-  const track = (an) => (anims.push(ctx.track(an)), an);
-
-  track(wrap.animate([
-    { transform: `${C} translateY(${10 * ctx.k}px) scale(.5)`, opacity: 0 },
-    { transform: `${C} translateY(0) scale(1.06)`, opacity: 1, offset: 0.7 },
-    { transform: `${C} translateY(0) scale(1)`, opacity: 1 },
-  ], { duration: 520, easing: 'cubic-bezier(.3,1.2,.5,1)', fill: 'forwards' }));
-  track(body.animate([{ transform: 'translateY(0)' }, { transform: `translateY(${-3.5 * ctx.k}px)` }, { transform: 'translateY(0)' }],
-    { duration: 2600, iterations: Infinity, easing: 'ease-in-out' }));
-
-  const drops = storm ? 9 : 7;
-  for (let i = 0; i < drops; i++) {
-    const d = document.createElement('i');
-    d.className = 'nb-fx-drop';
-    d.style.left = `${18 + (i / (drops - 1)) * 64 + rand(-3, 3)}%`;
-    d.style.width = `${3 * ctx.k}px`;
-    d.style.height = `${(storm ? 11 : 9) * ctx.k}px`;
-    rain.appendChild(d);
-    const fall = (storm ? 74 : 62) * ctx.k;
-    track(d.animate([
-      { transform: 'translateY(0) scaleY(.6)', opacity: 0 },
-      { transform: `translateY(${fall * 0.2}px) scaleY(1)`, opacity: 0.95, offset: 0.2 },
-      { transform: `translateY(${fall}px) scaleY(1)`, opacity: 0 },
-    ], { duration: storm ? rand(520, 680) : rand(720, 900), delay: rand(0, 900), iterations: Infinity, easing: 'cubic-bezier(.5,0,1,1)' }));
-  }
-
-  let bolt = null;
-  let nextFlash = null;
-  if (storm) {
-    bolt = document.createElement('div');
-    bolt.className = 'nb-fx-bolt';
-    bolt.innerHTML = boltSvg(34 * ctx.k);
-    wrap.appendChild(bolt);
-    const flash = () => {
-      track(bolt.animate([{ opacity: 0 }, { opacity: 1, offset: 0.08 }, { opacity: 0.15, offset: 0.2 }, { opacity: 1, offset: 0.32 }, { opacity: 0 }],
-        { duration: 460, easing: 'linear' }));
-      track(body.animate([{ filter: 'brightness(1)' }, { filter: 'brightness(1.9)', offset: 0.1 }, { filter: 'brightness(1)', offset: 0.35 }, { filter: 'brightness(1.6)', offset: 0.45 }, { filter: 'brightness(1)' }],
-        { duration: 520, easing: 'linear', composite: 'add' }));
-      if (o.onFlash) o.onFlash();
-      ctx.emit('flash');
-      nextFlash = ctx.after(rand(1500, 2800), flash);
-    };
-    nextFlash = ctx.after(380, flash);
-  }
-
-  let resolveDone;
-  const done = new Promise((r) => (resolveDone = r));
-  let alive = true;
-  const endTimer = Number.isFinite(o.duration ?? 6000) ? ctx.after(o.duration ?? 6000, () => stop()) : () => {};
-  function stop() {
-    if (!alive) return;
-    alive = false;
-    endTimer();
-    if (nextFlash) nextFlash();
-    const out = ctx.track(wrap.animate([{ opacity: 1, transform: `${C} scale(1)` }, { opacity: 0, transform: `${C} translateY(${-8 * ctx.k}px) scale(.85)` }],
-      { duration: 420, easing: 'ease-in', fill: 'forwards' }));
-    out.finished.finally(() => {
-      anims.forEach((an) => an.cancel());
-      wrap.remove();
-      resolveDone();
-    });
-  }
-  return { stop, done };
 }
 
 /** Plays effect `name`. Unknown names are ignored (returns an inert handle). */

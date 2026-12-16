@@ -115,7 +115,7 @@
  *     ctx.front(part, bool)                       draw armL in front of the head (hand to mouth), auto-restored
  *     ctx.idle({ breath, sway })                  scale idle layers during the action (1 = normal)
  *     ctx.anchor(name) → [x, y] torso-local       ctx.base(part, ch) → pose value
- *     ctx.emit(event, data)                       av.on() listeners ('step', 'land', 'gulp', 'flash', …)
+ *     ctx.emit(event, data)                       av.on() listeners ('step', 'land', 'gulp', …)
  *     ctx.def, ctx.av, ctx.opts, ctx.mood, ctx.facing, ctx.propId, ctx.propMeta, ctx.state, ctx.t, ctx.rand(a,b),
  *     ctx.cancelled
  *   Built-in actions (ACTION_LIB below) are the reference; Nova uses them unmodified.

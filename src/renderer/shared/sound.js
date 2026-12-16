@@ -5,7 +5,7 @@
 //
 //   import { sfx, speak } from '../shared/sound.js';
 //   sfx.enabled = settings.sound; sfx.volume = settings.volume;
-//   sfx.play('chime');                 // pop chime happy sad giggle step whoosh tap sparkle thunder
+//   sfx.play('chime');                 // pop chime happy sad giggle step whoosh tap sparkle
 //                                      // brake chirp launch starter kickstand clunk visor
 //   sfx.play('step', { pan: -0.4 });   // optional stereo position (-1 left .. 1 right)
 //   engine.update({ rpm: 0.4, pan });  // starts / steers the motorcycle (rpm 0.15 idle .. 1 pulling hard)
@@ -300,22 +300,6 @@ const SOUNDS = {
     notes.forEach((f, i) => {
       bell(t + i * 0.058 + rand(0, 0.02), f, { peak: rand(0.035, 0.055), d: 0.42, pan: p + rand(-0.6, 0.6), send: 0.6, index: 0.6 });
     });
-  },
-  // Storm cloud: a distant, low, rolling rumble (kept quiet).
-  thunder(t, p) {
-    noise(t, { dur: 0.09, type: 'highpass', freq: 1400, q: 0.7, a: 0.004, peak: 0.018, pan: p + 0.2, send: 0.4 });
-    const amp = noise(t, {
-      kind: 'brown', dur: 2.3, type: 'lowpass', freq: 260, path: [[150, 0.8], [90, 2.2]], q: 0.9,
-      a: 0.06, peak: 0.34, pan: p, send: 0.35,
-    });
-    // Re-shape into rolling swells: crack, settle, second roll, long fade.
-    const g = amp.gain;
-    g.cancelScheduledValues(t);
-    g.setValueAtTime(0, t);
-    g.linearRampToValueAtTime(0.22, t + 0.07);
-    g.exponentialRampToValueAtTime(0.09, t + 0.42);
-    g.linearRampToValueAtTime(0.19, t + 0.68);
-    g.exponentialRampToValueAtTime(0.0001, t + 2.3);
   },
   // Bike slowing down: tyres and discs, more breath than squeal.
   brake(t, p) {

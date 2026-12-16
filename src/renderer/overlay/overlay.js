@@ -130,7 +130,6 @@ function prepare(run) {
   if (!av) {
     av = createAvatar(stage, { avatarId: id, customUrl: avatar.customUrl, color: avatar.color, height });
     av.on('step', () => sfx.play('step', { pan: pan() }));
-    av.on('flash', () => sfx.play('thunder', { pan: pan() }));
     av.on('bike', bikeSound);
   } else {
     av.setAvatar(id, avatar.customUrl);
@@ -438,8 +437,7 @@ async function reactYes(ctl, r, vars, say, welcome) {
   await exit(ctl, 'happy', reached); // a finished goal earns a wheelie
 }
 
-async function reactLater(ctl, say, vars) {
-  const streak = Math.max(0, Number(vars.laterStreak) || 0);
+async function reactLater(ctl, say) {
   const text = say('laterReply');
   const since = performance.now();
   av.setMood('sad');
@@ -448,11 +446,6 @@ async function reactLater(ctl, say, vars) {
   await guard(ctl, bubble.reply(text, { mood: 'sad' }));
   await readFor(ctl, text, since);
   await hideBubble(ctl);
-  if (streak >= 1) {
-    av.fx(streak >= 2 ? 'storm' : 'raincloud', { duration: Infinity });
-    await guard(ctl, sleep(560));
-    await guard(ctl, av.play('sigh'));
-  }
   await exit(ctl, 'sad');
 }
 
@@ -553,7 +546,6 @@ addEventListener('mousemove', (e) => {
   pointer.y = e.clientY;
   pointer.inside = true;
   if (!current) return;
-  av.lookAt(e.clientX, e.clientY);
   updateHit();
   checkPetting();
 }, { passive: true });
@@ -563,7 +555,6 @@ addEventListener('mousemove', (e) => {
 document.documentElement.addEventListener('mouseleave', (e) => {
   if (e.clientX >= 0 && e.clientY >= 0 && e.clientX < innerWidth && e.clientY < innerHeight) return;
   pointer.inside = false;
-  if (av) av.lookAt(null);
   pet.since = 0;
   updateHit();
 });

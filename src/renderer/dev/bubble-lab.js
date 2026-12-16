@@ -285,7 +285,6 @@ const ACTIONS = {
   sad: () => (sfx.play('sad'), each((st) => st.bubble.reply(replyText('laterReply'), { mood: 'sad' }))),
   streak: () => {
     sfx.play('sad');
-    sfx.play('thunder');
     return each((st) => st.bubble.reply(replyText('laterReply'), { mood: 'sad', extra: 'Again? 🥺' }));
   },
   neutral: () => each((st) => st.bubble.reply("I'll check back soon 👋", { mood: 'neutral' })),

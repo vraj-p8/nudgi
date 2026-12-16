@@ -144,10 +144,8 @@ async function sceneLater(av, b) {
   await av.pose('present', { duration: 300 });
   av.setMood('sad');
   await av.pose('sad');
-  const cloud = av.fx('storm', { duration: Infinity });
   await av.play('sigh');
   await av.walkTo(W + 24, { mood: 'sad' });
-  cloud.stop();
   av.setMood('neutral');
   av.pose('idle', { duration: 200 });
   av.x = -av.width - 24;
@@ -164,7 +162,7 @@ async function sceneWalk(av, b) {
 // ------------------------------------------------------------------------------------------- controls
 function setupControls() {
   buttons('#scenes', [
-    { id: 'yes', name: 'YES · drink & cheer' }, { id: 'later', name: 'Later · storm & sad walk' },
+    { id: 'yes', name: 'YES · drink & cheer' }, { id: 'later', name: 'Later · sad walk' },
   ], (it) => run(`scene ${it.id}`, { yes: sceneYes, later: sceneLater }[it.id]));
   $('#scenes').firstChild.classList.add('primary');
 
@@ -287,7 +285,7 @@ function openStress() {
     stressSet.add(av);
   }
   const moves = [...MOVES.map((m) => m.id), 'walk'];
-  const fxs = ['hearts', 'sparkles', 'confetti', 'raincloud', 'zzz', 'notes', 'dust'];
+  const fxs = ['hearts', 'sparkles', 'confetti', 'zzz', 'notes', 'dust'];
   const step = () => {
     for (const av of stressSet) {
       if (av.busy || Math.random() < 0.3) continue;

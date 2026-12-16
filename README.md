@@ -63,10 +63,10 @@ The buddy only ever says the text you configure. Everything runs locally on your
 - **Kai, a 3D buddy.** Adult proportions, a defined face and a short quiff, rigged in Blender and animated procedurally: profile walking, turning to face you, drinking,
   cheering and riding a motorcycle. A 2D Kai takes over automatically if 3D graphics are unavailable.
 - **Your own avatar.** Import an Avaturn T-pose GLB with clear loading feedback and a live render check before
-  selection. Failed imports restore your previous avatar. It walks, holds the bottle and reacts just like Kai.
-- **Personality without noise.** Your buddy looks toward your cursor, reacts to petting and pokes, arrives on a
-  motorcycle, greets you, settles into a quiet waiting gesture, and waves goodbye. A rain cloud can appear if you keep
-  pressing "later" (it never adds words you did not write). Reduced motion replaces the ride with a calm walk.
+  selection. Failed imports restore your previous avatar. It rides, holds the bottle and reacts just like Kai, and
+  **Build** and **Trousers** give it more body weight and a straight or baggy leg if the import looks too slim.
+- **Personality without noise.** Your buddy arrives on a motorcycle, greets you, settles into a quiet waiting gesture,
+  reacts to petting and pokes, and waves goodbye. Reduced motion replaces the ride with a calm walk.
 - **Stays out of the way.** Click-through overlay that never steals focus, waits while you are away or the screen
   is locked, waits during Windows fullscreen apps and presentations, pause from the tray, summon with **Ctrl+Alt+B**.
 - **Customizable.** Buddy size, side of the screen, accent colour, bubble style, sounds, optional voice and
@@ -74,7 +74,7 @@ The buddy only ever says the text you configure. Everything runs locally on your
 
 ## Install
 
-1. Download **Nudgi Setup 1.4.0.exe** (or the portable EXE) from the
+1. Download **Nudgi Setup 1.4.1.exe** (or the portable EXE) from the
    [latest release](https://github.com/vraj-p8/nudgi/releases/latest).
 2. Run the installer and open **Nudgi** from the Start menu or the desktop shortcut.
 3. Kai introduces himself, then reminds you to drink water every 45 minutes until you change it.

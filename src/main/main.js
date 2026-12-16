@@ -753,7 +753,9 @@ function localModelUrl() {
   try {
     const stat = fs.statSync(file);
     const revision = avatarModelRevision || `${stat.mtimeMs}-${stat.size}`;
-    return stat.isFile() ? `${pathToFileURL(file).href}?v=${encodeURIComponent(revision)}` : null;
+    const { avatarBuild: build, avatarTrousers: trousers } = store.data.settings;
+    const look = (build === 'natural' ? '' : `&build=${build}`) + (trousers === 'natural' ? '' : `&trousers=${trousers}`);
+    return stat.isFile() ? `${pathToFileURL(file).href}?v=${encodeURIComponent(revision)}${look}` : null;
   } catch { return null; }
 }
 
