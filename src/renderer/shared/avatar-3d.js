@@ -2045,44 +2045,23 @@ class Avatar3D {
     this._holdTo('hand', 'L', { live }, sad ? 620 : 440, { arc: [near ? 0.06 : 0.02, 0, near ? 0.02 : 0.05], ease: 'inOutSine' });
   }
 
-  // See ctx.onCrown. Head and helmet are ellipsoids here, which is close enough for a glove.
-  _crownHold(what, side, at) {
-    const sg = side === 'L' ? 1 : -1;
-    const { along = 0, aside = 0, gap = 0 } = at();
-    const own = what === 'head';
-    const c = new T.Vector3();
-    const r = new T.Vector3();
-    const q = own ? this._A[B.head] : this._bikeObj.helmet.quaternion;
-    const { ear_l: l, ear_r: e, top } = this._anchorsM;
-    if (own) {
-      c.copy(l).add(e).multiplyScalar(0.5);
-      const up = top.distanceTo(c);
-      r.set(l.distanceTo(e) / 2 + 0.006, up - 0.045, up * 0.6);
-      c.add(new T.Vector3(0, 0.045, 0).applyQuaternion(q));
-    } else {
-      const s = this._helmetScale;
-      r.set(0.13 * s.x, 0.157 * s.y, 0.139 * s.z).subScalar(0.06); // the palm's own thickness
-      c.set(0, 0.092, 0).multiply(s).applyQuaternion(q).add(this._bikeObj.helmet.position);
-    }
+  // See ctx.onHelmet. The helmet is an ellipsoid here, which is close enough for a glove.
+  _helmetTop(side, gap) {
+    const { quaternion: q, position } = this._bikeObj.helmet;
+    const s = this._helmetScale;
+    const r = new T.Vector3(0.13 * s.x, 0.157 * s.y, 0.139 * s.z).subScalar(0.06); // the palm's own thickness
+    const c = new T.Vector3(0, 0.092, 0).multiply(s).applyQuaternion(q).add(position);
     const inv = q.clone().invert();
     const arm = this._P[this._rest[`arm${side}`].a];
-    const d = new T.Vector3();
-    const fingers = new T.Vector3();
-    if (own) {
-      const [a, b] = [along * D2R, aside * D2R];
-      d.set(sg * Math.sin(b), Math.cos(b) * Math.cos(a), Math.cos(b) * Math.sin(a));
-      fingers.set(-sg * 0.55 * Math.cos(b), Math.cos(b) * Math.sin(a), -Math.cos(b) * Math.cos(a));
-    } else { // the side of the crown that faces his shoulder
-      d.copy(arm).sub(c).setY(0).normalize().multiplyScalar(0.5).add(_Y).applyQuaternion(inv);
-      fingers.copy(c).sub(arm).setY(0).applyQuaternion(inv);
-    }
+    const d = arm.clone().sub(c).setY(0).normalize().multiplyScalar(0.5).add(_Y).applyQuaternion(inv); // the side that faces his shoulder
+    const fingers = c.clone().sub(arm).setY(0).applyQuaternion(inv);
     const p = d.clone().multiplyScalar(1 / Math.hypot(d.x / r.x, d.y / r.y, d.z / r.z));
     const n = p.clone().divide(r).divide(r).normalize();
     p.addScaledVector(n, gap).applyQuaternion(q).add(c);
     n.applyQuaternion(q);
     fingers.applyQuaternion(q).addScaledVector(n, -fingers.dot(n)).normalize();
     const palm = n.clone().negate();
-    return { model: true, p: p.toArray(), palm: palm.toArray(), axis: palm.clone().cross(fingers).multiplyScalar(sg).toArray() };
+    return { model: true, p: p.toArray(), palm: palm.toArray(), axis: palm.clone().cross(fingers).multiplyScalar(side === 'L' ? 1 : -1).toArray() };
   }
 
   // Smoke from a point on the bike (world metres); speeds in m/s, sizes in m, vx along the ride direction.
@@ -3122,10 +3101,18 @@ class Avatar3D {
         ctx.wait(ms * 0.86).then(() => self._emit('step', { foot: side }), () => {});
         return ctx.swing(side, pts, ms, (t) => t);
       },
-      // a palm on the crown of his own head or of the helmet; along: deg from the top to the front, gap: metres of air under it
-      onCrown: (what, side, at) => ({ live: () => self._crownHold(what, side, at) }),
-      // the hip he stands on until he next shifts his weight
-      restOn(side) { Object.assign(self._weight, { side: side === 'L' ? 1 : -1, t: 7 }); },
+      // a planted foot turns on its ball to face yaw (deg) as the body comes round; returns where it then stands
+      pivot(side, from, yaw, ms) {
+        const { z } = self._rest.ballOff;
+        const at = (y) => ({
+          p: [from.p[0] + z * (Math.sin(from.yaw * D2R) - Math.sin(y * D2R)), 0, from.p[2] + z * (Math.cos(from.yaw * D2R) - Math.cos(y * D2R))],
+          yaw: y, pole: [Math.sin(y * D2R), 0, Math.cos(y * D2R)],
+        });
+        ctx.swing(side, [0, 0.25, 0.5, 0.75, 1].map((t) => ({ t, psi: 0, ...at(lerp(from.yaw, yaw, t)) })), ms, 'inOutSine');
+        return at(yaw);
+      },
+      // a palm on top of the helmet; gap(): metres of air under it
+      onHelmet: (side, gap) => ({ live: () => self._helmetTop(side, gap()) }),
       mode(m) { if (self._bike) self._bike.mode = m; },
       // amt: how far he is turned that way already
       face(f, amt) {
@@ -3332,25 +3319,24 @@ function strut(c, { strikes, turn, stoop, dip, amp = 1, arms = 'LR', look }) {
   const rel = (t) => 90 - turn(t);
   const on = {
     facingAmt: (t) => rel(t + 0.2) / 90, // the body's own yaw spring trails by 0.2 s
-    hipX: (t) => near * 0.034 * W(t),
-    hipRoll: (t) => near * 5.5 * W(t - 0.03),
-    hipYaw: (t) => -near * 8 * G(t),
+    hipX: (t) => near * 0.014 * W(t),
+    hipRoll: (t) => near * 1.2 * W(t - 0.03),
+    hipYaw: (t) => -near * 4 * G(t),
     hipY: (t) => dip(t) - 0.016 * Math.abs(G(t)) ** 1.5,
     spinePitch: stoop,
-    spineRoll: (t) => -near * 5 * W(t - 0.08),
-    spineYaw: (t) => near * (8 * G(t - 0.07) + 0.06 * rel(t)),
-    chestYaw: (t) => near * (6 * G(t - 0.1) + 0.08 * rel(t)),
-    chestRoll: (t) => -near * 1.5 * W(t - 0.12),
+    spineRoll: (t) => near * 0.8 * W(t - 0.08),
+    spineYaw: (t) => near * (5 * G(t - 0.07) + 0.06 * rel(t)),
+    chestYaw: (t) => near * (7 * G(t - 0.1) + 0.08 * rel(t)),
+    chestRoll: (t) => near * 1.6 * W(t - 0.12),
     neckYaw: (t) => near * look(t) * 0.36 * rel(t),
     headYaw: (t) => near * (look(t) * 0.46 * rel(t) - 5 * G(t - 0.13)),
-    headRoll: (t) => near * 1.8 * W(t - 0.16),
   };
   for (const side of arms) {
     const x = side === 'L' ? 1 : -1;
     const swing = (t) => (6 - 18 * sg(side) * G(t - 0.1)) * D2R; // 24 deg to the front, 12 to the back, against the leg
-    const reach = (t) => 0.472 - 0.045 * smooth((swing(t - 0.07) / D2R - 2) / 20); // the elbow folds late on the way up
+    const reach = (t) => 0.462 - 0.045 * smooth((swing(t - 0.07) / D2R - 2) / 20); // the elbow folds late on the way up
     Object.assign(on, {
-      [`h${side}x`]: (t) => x * (0.112 - 0.02 * Math.max(0, Math.sin(swing(t)))),
+      [`h${side}x`]: (t) => x * (0.15 - 0.02 * Math.max(0, Math.sin(swing(t)))),
       [`h${side}y`]: (t) => -reach(t) * Math.cos(swing(t)),
       [`h${side}z`]: (t) => reach(t) * Math.sin(swing(t)) + 0.02,
       [`w${side}f`]: (t) => 9 * sg(side) * G(t - 0.22), // hands trail
@@ -3561,62 +3547,40 @@ const ACTIONS3D = {
       const tap = curve([[0.42, 0], [0.51, 0.045], [0.6, 0]]);
       const from = c.t();
       c.to({ [`open${X}`]: 0.35 }, 200);
-      c.grab(X, c.onCrown('helmet', X, () => ({ gap: tap(c.t() - from) })), 420, { arc: [0, 0.06, 0], ease: 'inOutSine' });
+      c.grab(X, c.onHelmet(X, () => tap(c.t() - from)), 420, { arc: [0, 0.06, 0], ease: 'inOutSine' });
       c.wait(690).then(() => c.to({ [`hw${X}`]: 0 }, 300, 'inOutSine')).catch(() => {});
     }
     await c.wait(330);
     c.emit('step', { foot: X });
-    // a relaxed walk round to his spot: the near foot opens out, the far one comes past it, the near one closes up
-    const t0 = c.t();
+    // two firm steps to his spot: the near foot strides out and plants, the far one closes up to it. The legs never cross.
     const end = c.beside();
-    const [out, past] = [walkSpot(B, 0.44, -0.1, 122), walkSpot(B, 0.62, -0.008, 84)];
     strut(c, {
-      strikes: [[0.68, N], [1.15, X], [1.62, N]],
-      turn: curve([[0.08, 0], [0.64, 106], [1, 130], [1.75, 90]]),
+      strikes: [[0.79, N], [1.22, X]],
+      turn: curve([[0.06, 0], [0.4, 34], [0.8, 80], [1.15, 91], [1.35, 90]]),
       look: curve([[-0.05, 0.1], [0.4, 1]]),
-      stoop: curve([[0, 17], [0.3, 14], [0.75, 3], [1.7, 1]]),
-      dip: curve([[0, -0.055], [0.4, -0.03], [1.5, -0.022], [1.85, 0]]),
+      stoop: curve([[0, 17], [0.35, 12], [0.8, 4], [1.3, 1]]),
+      dip: curve([[0, -0.055], [0.35, -0.055], [0.68, -0.08], [1.1, -0.03], [1.45, 0]]),
       amp: sad ? 0.55 : 1,
     });
     c.to({ chestPitch: -2, neckPitch: 0, headPitch: 1, pRx: -0.38, pRy: -0.05, pRz: -1, pLx: 0.38, pLy: -0.05, pLz: -1 }, 420, 'inOut');
     c.drive({ steer: STEER_LOCK }, 900, 'inOutSine');
-    c.drive({ rootZ: end.z }, 1350, 'inOutSine');
-    c.drive({ rootX: end.x }, 1640, (u) => EASE3D.inOutSine(clamp((u - 0.06) / 0.94, 0, 1)));
-    await c.wait(200);
-    c.stride(N, { p: [near * 0.5, 0, -0.09], yaw: near * 10 }, out, 560, { via: near * 0.03 });
+    c.drive({ rootZ: end.z }, 1150, 'inOutSine');
+    c.drive({ rootX: end.x }, 1260, (u) => EASE3D.inOutSine(clamp((u - 0.1) / 0.9, 0, 1)));
+    await c.wait(190);
+    c.stride(N, { p: [near * 0.5, 0, -0.09], yaw: near * 10 }, c.stepSpot(N, 1), 700, { via: near * 0.05, lift: 0.6 });
+    await c.wait(60);
+    const turned = c.pivot(X, { p: [near * 0.37, 0, -0.22], yaw: 0 }, near * 52, 370);
     await c.wait(380);
-    c.stride(X, { p: [near * 0.37, 0, -0.22], yaw: 0 }, past, 660, { via: near * 0.13 });
-    await c.wait(50);
-    if (!sad) { // helmet hair: the left hand combs it back as he arrives, the right one has the bottle to fetch
-      const comb = curve([[0.46, 0], [0.92, 1]]);
-      const from = c.t();
-      const at = () => { const u = comb(c.t() - from); return { along: lerp(48, -12, u), aside: lerp(14, 42, u), gap: 0.012 }; };
-      c.to({ openL: 0.4, pLx: 0.7, pLy: -1, pLz: -0.2 }, 160, 'inOut');
-      c.wait(200).then(() => c.to({ pLx: 1, pLy: -0.6, pLz: 0.1 }, 300, 'inOut')).catch(() => {});
-      c.grab('L', c.onCrown('head', 'L', at), 540, { arc: near > 0 ? [0.02, 0.02, -0.17] : [-0.1, 0, 0.02], ease: 'inOutSine' });
-      // and down past the shoulder, in front of the body
-      c.wait(880).then(() => {
-        c.to({ hwL: 0, openL: 0 }, 280, 'inOutSine');
-        c.track({
-          hLx: curve([[0, 0.02], [0.2, 0.13], [0.42, 0.13], [0.8, 0.1]]),
-          hLy: curve([[0, 0.28], [0.2, 0.1], [0.42, -0.24], [0.8, -0.465]]),
-          hLz: curve([[0, 0.1], [0.2, 0.2], [0.42, 0.2], [0.8, 0.075]]),
-          pLx: curve([[0, 1], [0.2, 0.6], [0.42, 0.35], [0.8, 0.38]]),
-          pLy: curve([[0, -0.6], [0.2, -1], [0.42, -0.7], [0.8, -0.05]]),
-          pLz: curve([[0, 0], [0.2, -0.3], [0.42, -0.9], [0.8, -1]]),
-        }, 30);
-      }).catch(() => {});
-    }
-    await c.wait(430);
-    c.stride(N, out, walkSpot(B, 0.82, -0.008, 97), 650, { via: -near * 0.07, lift: 0.85 });
-    await c.wait(360);
+    c.stride(X, turned, c.stepSpot(X, 1), 690, { lift: 0.6 });
+    await c.wait(630);
+    // planted: chest up, shoulders back, and the bottle
+    if (!sad) c.to({ chestPitch: -6, shLUp: -2, shRUp: -2 }, 300, 'inOut');
     c.to({ hRx: -0.07, hRy: -0.235, hRz: 0.27, pRx: -0.55, pRy: -1, pRz: -0.4, aTilt: -7, aRoll: 5, propVis: 1 }, 520, 'inOut');
-    await c.wait(330);
+    await c.wait(360);
     c.face(0);
     c.to({ facingAmt: 1 }, 0);
     c.to({ fwL: 0, fwR: 0 }, 140);
     c.mode('parked');
-    c.restOn(X);
     c.pose('present', 420);
     await c.wait(60);
   },
@@ -3659,7 +3623,7 @@ const ACTIONS3D = {
     if (B.tpl.helmet && !sad) { // a tap on the helmet: let's go
       const tap = curve([[0.42, 0], [0.5, 0.045], [0.58, 0]]);
       const from = c.t();
-      c.grab(X, c.onCrown('helmet', X, () => ({ gap: tap(c.t() - from) })), 420, { arc: [0, 0.07, 0], ease: 'inOutSine' });
+      c.grab(X, c.onHelmet(X, () => tap(c.t() - from)), 420, { arc: [0, 0.07, 0], ease: 'inOutSine' });
       c.wait(640).then(() => c.to({ [`hw${X}`]: 0 }, 300, 'inOutSine')).catch(() => {});
     }
     await c.wait(120);

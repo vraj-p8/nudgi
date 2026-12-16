@@ -13,7 +13,7 @@ choices and the `entrance` setting are gone.
 | Stop | ~1 s | Boots plant, chassis rebounds once. Uneven V-twin idle, exhaust puffs, one throttle blip, engine off. Stillness while the smoke drifts by. |
 | Park | ~1 s | Kickstand down, bike leans onto it, bars fall to the lock. |
 | Helmet | ~2 s | Visor flips up, both hands lift the helmet off, the head shakes free, and the helmet is set on the tank, turned toward the user. It stays there while he asks. |
-| Dismount | ~2.4 s | Leg over the rear fender, pats the helmet, three heel-to-toe steps to the rear wheel with the hips, chest and arms trailing, a hand through the hair, turns to the user. |
+| Dismount | ~2.4 s | Leg over the rear fender, pats the helmet, one long step out to the rear wheel while turning to the user, and the other foot closes up. The legs never cross. |
 | Ask | - | Existing flow: present, chime, wave, bubble with the configured text only. The bike stays parked behind. |
 | React | - | Existing reactions (drink, cheer, sad, ...), next to the bike. |
 | Remount | ~7.5 s | Walks back, taps the helmet, leg over, helmet on, stand up, starter cranks, engine catches, looks at the user with the visor up and waves goodbye with the left hand, visor down, blip. |

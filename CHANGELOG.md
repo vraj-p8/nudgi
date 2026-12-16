@@ -10,8 +10,8 @@ All notable changes to Nudgi are documented here. The format follows
 - Trousers setting for imported avatars: as imported, straight or baggy. It recuts the avatar's own trousers.
 
 ### Changed
-- Getting off the bike and walking back to it now look natural: a pat on the helmet, full heel-to-toe steps with the hips,
-  chest and arms following, a hand through the hair, then a relaxed stance. A disappointed buddy keeps it plain.
+- Getting off the bike and walking back to it now look natural: a pat on the helmet, firm heel-to-toe steps with level hips
+  and the arms swinging, then a steady stance. A disappointed buddy keeps it plain.
 
 ### Removed
 - The rain cloud, lightning and thunder after repeated "later" answers.
